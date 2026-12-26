@@ -1776,6 +1776,7 @@ const PERSONAJES=[
 ];
 // Sesión guardada en este navegador: una vez iniciada no se cambia nombre ni personaje
 const limpiarNombre=(t)=>String(t).replace(/[^\p{L}\p{N}_ \-]/gu,"").slice(0,14);
+const accesoManual=new URLSearchParams(location.search).has("manual");
 let sesion=null,dentro=false,elegido=0,enUso=0;
 try{
   if(new URLSearchParams(location.search).has("nuevo")){
@@ -1784,6 +1785,10 @@ try{
   const g=JSON.parse(localStorage.getItem("sesion"));
   if(g&&PERSONAJES[g.sk]&&limpiarNombre(g.nombre).trim()) sesion={nombre:limpiarNombre(g.nombre).trim(),sk:g.sk,gl:g.gl===1?1:0};
 }catch(_){}
+if(!sesion&&!accesoManual){
+  sesion={nombre:"Jugador",sk:0,gl:0};
+  try{localStorage.setItem("sesion",JSON.stringify(sesion));}catch(_){}
+}
 if(sesion){ elegido=sesion.sk; glooElegida=sesion.gl; }
 
 function guardarModelo(i,model,clips){
@@ -2560,6 +2565,7 @@ body.match>div[style*="bottom: 28px"]{display:none}
 #lb{position:fixed;inset:0;z-index:50}#top{position:absolute;left:0;right:0;top:0;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(#000d,#0000)}
 #yo{padding:8px 14px;background:#000b;border-left:4px solid #ffc21a;font:bold 15px Arial}#yo small{display:block;opacity:.7}
 #reg{position:fixed;inset:0;z-index:55;display:flex;align-items:center;justify-content:flex-start;padding:14px;pointer-events:none}
+body:not(.manual) #reg{display:none!important}
 #ficha{pointer-events:auto;display:flex;flex-direction:column;gap:8px;width:min(300px,38vw);min-width:230px;max-height:100%;overflow:auto;background:#000d;padding:18px;border-left:4px solid #ffc21a}
 #ficha h2{margin:0;font:italic 900 26px Arial}
 #nom{padding:11px;width:100%;box-sizing:border-box;background:#fff1;color:#fff;border:1px solid #fff4;font:bold 16px Arial;user-select:text;touch-action:auto}
@@ -2633,6 +2639,7 @@ body.match>div[style*="bottom: 28px"]{display:none}
 document.body.appendChild(ui);
 const $id=(i)=>document.getElementById(i),estado=(t)=>$id("est").textContent=t;
 document.body.classList.add("lobby");
+if(accesoManual)document.body.classList.add("manual");
 function buscar(v){$id("mm").hidden=!v;$id("ini").hidden=v;}
 $id("can").onclick=()=>{enviar({t:"cancel"});buscar(false);estado("Búsqueda cancelada.");};
 $id("arma").onpointerdown=()=>sacar();
@@ -2652,6 +2659,24 @@ const botonesGloo=PIELES.map((p,i)=>{
   b.onclick=()=>{ if(sesion) return; glooElegida=i; pintarSelector(); };
   $id("gloos").appendChild(b);return b;
 });
+let autoInicioSolicitado=false,autoInicioIntentos=0;
+function iniciarMapaAutomaticamente(){
+  if(accesoManual||!sesion||autoInicioSolicitado||!listos())return;
+  autoInicioSolicitado=true;
+  dentro=true;
+  $id("reg").hidden=true;
+  $id("lb").hidden=true;
+  const probar=()=>{
+    if(jugando)return;
+    if(typeof $id("solo").onclick==="function"&&bots.length>0){
+      $id("solo").click();
+      return;
+    }
+    if(autoInicioIntentos++<120){setTimeout(probar,250);}
+    else estado("No se pudo iniciar automáticamente. Probá abrir el enlace con ?manual.");
+  };
+  setTimeout(probar,250);
+}
 function pintarSelector(){
   botonesGloo.forEach((b,i)=>{b.classList.toggle("sel",i===glooElegida);b.disabled=!!sesion;b.setAttribute("aria-pressed",i===glooElegida);});
   botonesPers.forEach((b,i)=>{
@@ -2662,6 +2687,7 @@ function pintarSelector(){
   const fallo=PERSONAJES.find((p)=>p.fallo);
   $id("entrar").disabled=!listos()||!$id("nom").value.trim();
   $id("entrar").textContent=fallo?"No se pudo cargar "+fallo.nombre:listos()?"INICIAR SESIÓN":"Cargando…";
+  iniciarMapaAutomaticamente();
 }
 $id("nom").oninput=()=>{const n=$id("nom"),limpio=limpiarNombre(n.value);if(limpio!==n.value)n.value=limpio;pintarSelector();};
 $id("ficha").onsubmit=(e)=>{
