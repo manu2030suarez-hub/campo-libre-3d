@@ -1,6 +1,8 @@
 name: Android startup smoke test
 
 on:
+  push:
+    branches: [android-visual-test]
   workflow_run:
     workflows: ["Godot project validation"]
     types: [completed]
