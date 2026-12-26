@@ -252,9 +252,9 @@ void fragment() {
 			if i < segments:
 				var a := i * 2
 				if side < 0.0:
-					bank_indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
-				else:
 					bank_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+				else:
+					bank_indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
 		var bank_arrays := []
 		bank_arrays.resize(Mesh.ARRAY_MAX)
 		bank_arrays[Mesh.ARRAY_VERTEX] = bank_vertices
@@ -375,7 +375,7 @@ void fragment() {
 				var size := rng.randf_range(0.72, 1.28)
 				var rotation := rng.randf_range(0.0, TAU)
 				var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3(size, size, size))
-				multi.set_instance_transform(count, Transform3D(basis, Vector3(x, 0.29, z)))
+				multi.set_instance_transform(count, Transform3D(basis, Vector3(x, 0.065, z)))
 				var tint := Color(0.70, 0.60, 0.27) if rng.randf() < 0.48 else Color(0.40, 0.44, 0.18)
 				multi.set_instance_color(count, tint)
 				multi.set_instance_custom_data(count, Color(rng.randf(), rng.randf(), rng.randf(), 1.0))
