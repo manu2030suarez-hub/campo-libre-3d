@@ -743,6 +743,7 @@ func _input(event: InputEvent) -> void:
 							player.prone_pressed = false
 						(action_buttons["crouch"] as Button).button_pressed = crouch_value
 						(action_buttons["prone"] as Button).button_pressed = false
+						(action_buttons["prone"] as Button).text = "ARRAST."
 					"prone":
 						var prone_value: bool = not player.prone_pressed
 						player.prone_pressed = prone_value
