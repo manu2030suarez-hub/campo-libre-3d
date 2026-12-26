@@ -1,7 +1,7 @@
 extends CharacterBody3D
 
 @export var walk_speed := 4.2
-@export var run_speed := 6.8
+@export var run_speed := 5.2
 @export var crouch_speed := 2.0
 @export var crawl_speed := 1.15
 @export var jump_velocity := 5.4
@@ -105,7 +105,7 @@ func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) -> 
 		else:
 			_play(["crouch_idle"], true, 1.0)
 	elif run_pressed and moving:
-		_play(["run"], true, 1.18)
+		_play(["run"], true, 1.0)
 	elif aim_pressed:
 		# The source avatar has an aim pose, but no standing aim-walk clip.
 		_play(["aim"], true, 0.0)
