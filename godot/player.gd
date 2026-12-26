@@ -4,7 +4,9 @@ extends CharacterBody3D
 @export var run_speed := 6.8
 @export var crouch_speed := 2.0
 @export var crawl_speed := 1.15
-@export var jump_velocity := 5.0
+@export var jump_velocity := 5.4
+var fall_gravity_multiplier := 1.55
+var terminal_fall_speed := 24.0
 
 var mobile_direction := Vector2.ZERO
 var jump_requested := false
@@ -12,7 +14,7 @@ var run_pressed := false
 var crouch_pressed := false
 var prone_pressed := false
 var aim_pressed := false
-var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+var gravity := 12.0
 var animation_player: AnimationPlayer
 var current_animation := ""
 var visual_root: Node3D
@@ -113,7 +115,8 @@ func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) -> 
 
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		var gravity_scale: float = 1.0 if velocity.y > 0.0 else fall_gravity_multiplier
+		velocity.y = maxf(velocity.y - gravity * gravity_scale * delta, -terminal_fall_speed)
 	elif jump_requested and not prone_pressed:
 		velocity.y = jump_velocity
 		crouch_pressed = false
