@@ -120,6 +120,9 @@ void sky() {
 	ground_shader.code = """
 	shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform sampler2D grass_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dry_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rock_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
 varying vec3 world_pos;
 varying vec3 world_n;
 
@@ -162,16 +165,14 @@ void fragment() {
 	float stone_mask = smoothstep(0.70, 0.86, fbm(p * 0.19 + vec2(31.0, 9.0)));
 	float path_mask = 1.0 - smoothstep(1.1, 3.6, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0));
 
-	// Tres capas de detalle procedural con coordenadas del mundo (sin estirar UV).
-	vec3 green_base = mix(vec3(0.13, 0.29, 0.075), vec3(0.31, 0.43, 0.12), detail);
-	vec3 green_fine = mix(vec3(0.17, 0.31, 0.08), vec3(0.39, 0.48, 0.17), micro);
-	vec3 green = mix(green_base, green_fine, 0.38);
-
-	vec3 dry_base = mix(vec3(0.29, 0.28, 0.10), vec3(0.53, 0.43, 0.17), detail);
-	vec3 dry = mix(dry_base, vec3(0.64, 0.54, 0.27), micro * 0.32);
-
-	vec3 rock_base = mix(vec3(0.25, 0.23, 0.18), vec3(0.48, 0.42, 0.31), detail);
-	vec3 rock = mix(rock_base, vec3(0.58, 0.53, 0.42), micro * 0.24);
+	// Texturas tileables con coordenadas del mundo: no dependen de UV estiradas.
+	vec2 ground_uv = p * 0.075;
+	vec3 grass_texel = texture(grass_ground_tex, ground_uv).rgb;
+	vec3 dry_texel = texture(dry_ground_tex, ground_uv).rgb;
+	vec3 rock_texel = texture(rock_ground_tex, ground_uv).rgb;
+	vec3 green = grass_texel * mix(0.82, 1.16, detail);
+	vec3 dry = dry_texel * mix(0.84, 1.13, detail);
+	vec3 rock = rock_texel * mix(0.88, 1.12, detail);
 
 	vec3 color = mix(green, dry, dry_mask);
 	color = mix(color, rock, max(stone_mask, path_mask * 0.92));
@@ -194,6 +195,9 @@ void fragment() {
 """
 	var ground_material := ShaderMaterial.new()
 	ground_material.shader = ground_shader
+	ground_material.set_shader_parameter("grass_ground_tex", load("res://assets/textures/ground_grass_tile.svg"))
+	ground_material.set_shader_parameter("dry_ground_tex", load("res://assets/textures/ground_dry_tile.svg"))
+	ground_material.set_shader_parameter("rock_ground_tex", load("res://assets/textures/ground_rock_tile.svg"))
 	mesh.material_override = ground_material
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
