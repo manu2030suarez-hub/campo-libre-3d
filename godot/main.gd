@@ -207,9 +207,10 @@ func _build_hud() -> void:
 	root.add_child(status_label)
 
 	var pad := Control.new()
-	pad.position = Vector2(24, -184)
 	pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	pad.position = Vector2(24, -184)
 	pad.custom_minimum_size = Vector2(160, 160)
+	pad.size = Vector2(160, 160)
 	pad.gui_input.connect(_on_joystick_input)
 	root.add_child(pad)
 	pad.draw.connect(func(): _draw_joystick(pad))
