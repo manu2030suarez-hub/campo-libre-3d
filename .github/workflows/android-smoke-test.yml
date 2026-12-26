@@ -72,8 +72,10 @@ jobs:
 
       - name: Create Android virtual device
         run: |
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          test -x "$ANDROID_HOME/emulator/emulator"
           echo no | avdmanager create avd --force -n campo-libre-ci -k "system-images;android-30;google_apis;x86_64" --device "pixel_2"
-          emulator -list-avds
+          "$ANDROID_HOME/emulator/emulator" -list-avds
 
       - name: Boot emulator, install app, and capture diagnostics
         timeout-minutes: 25
