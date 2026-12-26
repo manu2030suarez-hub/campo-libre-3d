@@ -25,7 +25,14 @@ func _build_world() -> void:
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.10, 0.37, 0.68)
+	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.86)
+	sky_mat.ground_bottom_color = Color(0.20, 0.27, 0.18)
+	sky_mat.ground_horizon_color = Color(0.48, 0.58, 0.48)
+	sky.sky_material = sky_mat
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.62, 0.72, 0.78)
 	env.ambient_light_energy = 0.8
@@ -58,7 +65,30 @@ func _build_world() -> void:
 
 	# Construcción inicial del mapa usando los modelos originales del proyecto.
 	_spawn_map_assets()
+	_spawn_clouds()
 
+
+
+func _spawn_clouds() -> void:
+	var cloud_mat := StandardMaterial3D.new()
+	cloud_mat.albedo_color = Color(0.96, 0.98, 1.0, 0.94)
+	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_mat.roughness = 1.0
+	for i in range(18):
+		var cloud := Node3D.new()
+		for j in range(5):
+			var puff := MeshInstance3D.new()
+			var sphere := SphereMesh.new()
+			sphere.radius = 3.8 + float((i + j) % 4) * 1.15
+			sphere.height = sphere.radius * 0.9
+			puff.mesh = sphere
+			puff.material_override = cloud_mat
+			puff.position = Vector3(float(j - 2) * 3.6, float(j % 2) * 0.8, sin(float(j)) * 2.0)
+			puff.scale.y = 0.48
+			cloud.add_child(puff)
+		cloud.position = Vector3(float((i * 37) % 180) - 90.0, 42.0 + float(i % 5) * 4.0, float((i * 53) % 180) - 90.0)
+		cloud.set_meta("cloud_speed", 0.7 + float(i % 4) * 0.18)
+		add_child(cloud)
 
 func _spawn_map_assets() -> void:
 	var tree_files := [
@@ -232,6 +262,39 @@ func _build_hud() -> void:
 	run_button.button_up.connect(func(): player.run_pressed = false)
 	root.add_child(run_button)
 
+	var crouch_button := Button.new()
+	crouch_button.text = "AGACHAR"
+	crouch_button.size = Vector2(104, 54)
+	crouch_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	crouch_button.position = Vector2(-252, -92)
+	crouch_button.toggle_mode = true
+	crouch_button.toggled.connect(func(value: bool):
+		player.crouch_pressed = value
+		if value: player.prone_pressed = false
+	)
+	root.add_child(crouch_button)
+
+	var prone_button := Button.new()
+	prone_button.text = "ARRASTRAR"
+	prone_button.size = Vector2(104, 54)
+	prone_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	prone_button.position = Vector2(-252, -156)
+	prone_button.toggle_mode = true
+	prone_button.toggled.connect(func(value: bool):
+		player.prone_pressed = value
+		if value: player.crouch_pressed = false
+	)
+	root.add_child(prone_button)
+
+	var aim_button := Button.new()
+	aim_button.text = "APUNTAR"
+	aim_button.size = Vector2(104, 54)
+	aim_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	aim_button.position = Vector2(-252, -220)
+	aim_button.toggle_mode = true
+	aim_button.toggled.connect(func(value: bool): player.aim_pressed = value)
+	root.add_child(aim_button)
+
 	var fire_button := Button.new()
 	fire_button.text = "DISPARAR"
 	fire_button.size = Vector2(116, 68)
@@ -291,6 +354,11 @@ func _shoot() -> void:
 		status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
 
 func _process(delta: float) -> void:
+	for cloud in get_children():
+		if cloud.has_meta("cloud_speed"):
+			cloud.position.x += float(cloud.get_meta("cloud_speed")) * delta
+			if cloud.position.x > 115.0:
+				cloud.position.x = -115.0
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	if player:
 		player.mobile_direction = joystick
