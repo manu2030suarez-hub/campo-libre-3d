@@ -262,7 +262,7 @@ func _joystick_vector(point: Vector2) -> Vector2:
 	var center := Vector2(80, 80)
 	return ((point - center) / 58.0).limit_length(1.0)
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and event.position.x > get_viewport().get_visible_rect().size.x * 0.42:
 			touch_look_id = event.index
