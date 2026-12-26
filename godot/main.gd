@@ -26,11 +26,34 @@ func _build_world() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.10, 0.37, 0.68)
-	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.86)
-	sky_mat.ground_bottom_color = Color(0.20, 0.27, 0.18)
-	sky_mat.ground_horizon_color = Color(0.48, 0.58, 0.48)
+	var sky_mat := ShaderMaterial.new()
+	var sky_shader := Shader.new()
+	sky_shader.code = """
+shader_type sky;
+uniform vec3 horizon_color = vec3(0.78, 0.84, 0.86);
+uniform vec3 zenith_color = vec3(0.10, 0.37, 0.68);
+uniform vec3 cloud_color = vec3(0.96, 0.97, 0.96);
+uniform vec3 sun_direction = vec3(0.2, 0.8, 0.3);
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise2d(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+	float v = noise2d(p) * 0.55; p *= 2.0; v += noise2d(p) * 0.25;
+	p *= 2.0; v += noise2d(p) * 0.12; p *= 2.0; v += noise2d(p) * 0.08; return v;
+}
+void sky() {
+	vec3 dir = normalize(EYEDIR); float h = max(dir.y, 0.0);
+	vec3 col = mix(horizon_color, zenith_color, pow(h, 0.62));
+	vec2 cloud_uv = dir.xz / max(dir.y + 0.35, 0.25) * 1.7 + vec2(TIME * 0.035, TIME * 0.012);
+	float cloud_mask = smoothstep(0.48, 0.68, fbm(cloud_uv)) * smoothstep(0.02, 0.30, dir.y);
+	col = mix(col, cloud_color, cloud_mask * 0.88);
+	float sun_glow = pow(max(dot(dir, normalize(sun_direction)), 0.0), 16.0);
+	col += sun_glow * vec3(1.0, 0.72, 0.35) * 0.25; COLOR = col;
+}
+"""
+	sky_mat.shader = sky_shader
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -70,24 +93,31 @@ func _build_world() -> void:
 
 
 func _spawn_clouds() -> void:
+	# Port del sistema original: nubes 3D suaves + capa de nubes procedural animada en el cielo.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261225
 	var cloud_mat := StandardMaterial3D.new()
-	cloud_mat.albedo_color = Color(0.96, 0.98, 1.0, 0.94)
-	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_mat.albedo_color = Color(0.97, 0.985, 1.0)
 	cloud_mat.roughness = 1.0
 	for i in range(18):
 		var cloud := Node3D.new()
-		for j in range(5):
+		cloud.name = "Nube_%02d" % i
+		var puff_count := rng.randi_range(4, 8)
+		for j in range(puff_count):
 			var puff := MeshInstance3D.new()
 			var sphere := SphereMesh.new()
-			sphere.radius = 3.8 + float((i + j) % 4) * 1.15
-			sphere.height = sphere.radius * 0.9
+			var radius := rng.randf_range(5.0, 10.0)
+			sphere.radius = radius
+			sphere.height = radius * 1.75
+			sphere.radial_segments = 20
+			sphere.rings = 12
 			puff.mesh = sphere
 			puff.material_override = cloud_mat
-			puff.position = Vector3(float(j - 2) * 3.6, float(j % 2) * 0.8, sin(float(j)) * 2.0)
-			puff.scale.y = 0.48
+			puff.position = Vector3(float(j - puff_count / 2) * rng.randf_range(3.0, 5.0), rng.randf_range(-1.0, 1.8), rng.randf_range(-3.0, 3.0))
+			puff.scale.y = rng.randf_range(0.42, 0.62)
 			cloud.add_child(puff)
-		cloud.position = Vector3(float((i * 37) % 180) - 90.0, 42.0 + float(i % 5) * 4.0, float((i * 53) % 180) - 90.0)
-		cloud.set_meta("cloud_speed", 0.7 + float(i % 4) * 0.18)
+		cloud.position = Vector3(rng.randf_range(-250.0, 250.0), rng.randf_range(85.0, 150.0), rng.randf_range(-250.0, 250.0))
+		cloud.set_meta("cloud_speed", rng.randf_range(1.5, 4.0))
 		add_child(cloud)
 
 func _spawn_map_assets() -> void:
@@ -105,6 +135,7 @@ func _spawn_map_assets() -> void:
 			tree.position = Vector3(cos(angle) * radius, 0, sin(angle) * radius)
 			tree.scale = Vector3.ONE * (0.85 + float(i % 3) * 0.15)
 			add_child(tree)
+			_add_tree_trunk_collision(tree, file_name)
 
 	for i in range(4):
 		var house_path := "res://assets/casas/casa" + str(i + 1) + ".glb"
@@ -127,6 +158,18 @@ func _spawn_map_assets() -> void:
 			wall.rotation.y = -angle
 			wall.scale = Vector3.ONE
 			add_child(wall)
+
+func _add_tree_trunk_collision(tree: Node3D, tree_type: String) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Colision_Tronco"
+	var shape_node := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.28 if tree_type == "palmera.glb" or tree_type == "abanico.glb" else 0.42
+	shape.height = 3.6
+	shape_node.shape = shape
+	shape_node.position.y = 1.65
+	body.add_child(shape_node)
+	tree.add_child(body)
 
 func _load_glb(path: String) -> PackedScene:
 	if not ResourceLoader.exists(path):
@@ -327,7 +370,9 @@ func _joystick_vector(point: Vector2) -> Vector2:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.x > get_viewport().get_visible_rect().size.x * 0.42:
+		var viewport_size := get_viewport().get_visible_rect().size
+		# Reserve the lower-right strip for action buttons; only the free screen area rotates the camera.
+		if event.pressed and event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
 			touch_look_id = event.index
 			last_look = event.position
 		elif not event.pressed and event.index == touch_look_id:
@@ -343,6 +388,8 @@ func _shoot() -> void:
 		return
 	shot_cooldown = 0.12
 	ammo -= 1
+	if player:
+		player.play_action(["shoot"])
 	var camera := camera_pivot.get_child(0) as Camera3D
 	if camera:
 		var origin := camera.global_position
