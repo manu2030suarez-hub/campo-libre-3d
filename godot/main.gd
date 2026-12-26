@@ -191,6 +191,7 @@ void fragment() {
 	NORMAL = normalize(NORMAL + vec3(-hx * 0.35, -hy * 0.35, 0.0));
 }
 
+"""
 	var ground_material := ShaderMaterial.new()
 	ground_material.shader = ground_shader
 	mesh.material_override = ground_material
