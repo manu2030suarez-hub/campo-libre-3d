@@ -241,8 +241,8 @@ void fragment() {
 			var z := lerpf(-130.0, 130.0, float(i) / float(segments))
 			var center := _river_center_x(z)
 			var half_width := _river_half_width(z)
-			var inner_x := center + side * half_width * 0.88
-			var outer_x := center + side * (half_width + 2.8)
+			var inner_x: float = center + float(side) * half_width * 0.88
+			var outer_x: float = center + float(side) * (half_width + 2.8)
 			bank_vertices.append(Vector3(inner_x, -0.025, z))
 			bank_vertices.append(Vector3(outer_x, 0.012, z))
 			bank_uvs.append(Vector2(0.0, float(i) / float(segments) * 8.0))
