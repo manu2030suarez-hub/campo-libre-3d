@@ -709,6 +709,7 @@ func _build_hud() -> void:
 	_style_round_button(jump_button, 76, 11)
 	jump_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(jump_button)
+	_set_action_icon(jump_button, "res://assets/ui/jump.png", "SALTAR")
 	action_buttons["jump"] = jump_button
 
 	run_button_control = Button.new()
@@ -718,6 +719,7 @@ func _build_hud() -> void:
 	_style_round_button(run_button_control, 76, 11)
 	run_button_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(run_button_control)
+	_set_action_icon(run_button_control, "res://assets/ui/run.png", "CORRER")
 	action_buttons["run"] = run_button_control
 
 	var crouch_button := Button.new()
@@ -728,6 +730,7 @@ func _build_hud() -> void:
 	crouch_button.toggle_mode = true
 	crouch_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(crouch_button)
+	_set_action_icon(crouch_button, "res://assets/ui/crouch.png", "AGACHARSE")
 	action_buttons["crouch"] = crouch_button
 
 	var prone_button := Button.new()
@@ -738,6 +741,7 @@ func _build_hud() -> void:
 	prone_button.toggle_mode = true
 	prone_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(prone_button)
+	_set_action_icon(prone_button, "res://assets/ui/crawl.png", "ARRASTRARSE")
 	action_buttons["prone"] = prone_button
 
 	var aim_button := Button.new()
@@ -748,6 +752,7 @@ func _build_hud() -> void:
 	aim_button.toggle_mode = true
 	aim_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(aim_button)
+	_set_action_icon(aim_button, "res://assets/ui/aim.png", "APUNTAR")
 	action_buttons["aim"] = aim_button
 
 	var fire_button := Button.new()
@@ -757,7 +762,17 @@ func _build_hud() -> void:
 	_style_round_button(fire_button, 112, 12)
 	fire_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(fire_button)
+	_set_action_icon(fire_button, "res://assets/ui/fire.png", "DISPARAR")
 	action_buttons["fire"] = fire_button
+
+func _set_action_icon(button: Button, path: String, label: String) -> void:
+	var texture := load(path) as Texture2D
+	if texture:
+		button.icon = texture
+		button.expand_icon = true
+		button.icon_max_width = 42
+	button.text = ""
+	button.tooltip_text = label
 
 func _draw_joystick(pad: Control) -> void:
 	pad.draw_circle(Vector2(80, 80), 68, Color(1, 1, 1, 0.18))
@@ -846,7 +861,7 @@ func _input(event: InputEvent) -> void:
 		elif event.index == touch_look_id:
 			var look_delta: Vector2 = event.position - last_look
 			last_look = event.position
-			player.rotate_y(-look_delta.x * 0.006)
+			camera_pivot.rotation.y -= look_delta.x * 0.006
 			camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - look_delta.y * 0.004, -0.65, 0.35)
 
 func _shoot() -> void:
