@@ -90,6 +90,13 @@ func _build_player() -> void:
 	player = CharacterBody3D.new()
 	player.name = "Jugador"
 	player.set_script(PLAYER_SCRIPT)
+	var collider := CollisionShape3D.new()
+	var capsule_shape := CapsuleShape3D.new()
+	capsule_shape.radius = 0.38
+	capsule_shape.height = 1.8
+	collider.shape = capsule_shape
+	collider.position.y = 0.9
+	player.add_child(collider)
 	add_child(player)
 	player.position = Vector3(0, 1.0, 5.0)
 
