@@ -1,37 +1,181 @@
 extends Node3D
+## Pasto 3D por bloques: briznas reales (sin texturas alfa) en MultiMesh.
+## Dos capas que se solapan: "cerca" (detalle) y "base" (cobertura hasta media distancia).
+## Cada brizna se encoge según la distancia a la cámara, así no hay cortes bruscos.
 
-@export var radius: float = 34.0
-@export var cell_size: float = 0.9
-@export var density: float = 0.64
-@export var max_instances: int = 2800
-@export var update_interval: float = 0.8
+const CHUNK := 6.0
+const MASK_SIZE := 256
+const MAP_SIZE := 600.0
+const LAYERS := [
+	{"spacing": 0.52, "blades": 18, "segments": 2, "width": 0.015, "fade": Vector2(9.0, 15.0), "salt": 11},
+	{"spacing": 1.05, "blades": 10, "segments": 1, "width": 0.034, "fade": Vector2(19.0, 30.0), "salt": 29},
+]
+
+const SHADER := """
+shader_type spatial;
+render_mode cull_disabled, diffuse_lambert, specular_disabled;
+uniform vec2 fade_range;
+uniform vec3 root_color : source_color = vec3(0.27, 0.30, 0.17);
+uniform vec3 tip_color : source_color = vec3(0.43, 0.47, 0.28);
+varying float blade_h;
+varying vec3 tint;
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	float d = distance(origin.xz, CAMERA_POSITION_WORLD.xz);
+	float keep = 1.0 - smoothstep(fade_range.x, fade_range.y, d);
+	blade_h = UV.y;
+	tint = COLOR.rgb;
+	VERTEX *= keep;
+	// Viento: las raíces (UV.y = 0) no se mueven; cada brizna tiene su fase.
+	float phase = UV.x * 6.283 + origin.x * 0.45 + origin.z * 0.31;
+	float gust = 0.65 + 0.35 * sin(TIME * 0.37 + origin.x * 0.09 - origin.z * 0.07);
+	float bend = UV.y * UV.y * gust * keep;
+	vec3 wind = vec3(sin(TIME * 1.6 + phase), 0.0, sin(TIME * 1.15 + phase * 1.7)) * 0.028 * bend;
+	// El viento está en coordenadas del mundo: lo paso al espacio de la mata.
+	VERTEX += inverse(mat3(MODEL_MATRIX)) * wind;
+}
+void fragment() {
+	ALBEDO = mix(root_color, tip_color, smoothstep(0.0, 1.0, blade_h)) * tint;
+	ROUGHNESS = 1.0;
+	// Normal hacia arriba: las dos caras se iluminan igual que el suelo.
+	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+}
+"""
 
 var target: Node3D
-var grass_node: MultiMeshInstance3D
-var elapsed := 0.0
-var last_center := Vector2(999999.0, 999999.0)
 var obstacle_data: Array[Dictionary] = []
+var _meshes: Array[ArrayMesh] = []
+var _chunks: Array[Dictionary] = [{}, {}]
+var _elapsed := 0.0
+
+## Máscara de tierra compartida con el suelo: 1 = tierra, 0 = césped.
+static func dirt_amount(x: float, z: float, noise: FastNoiseLite) -> float:
+	var patch := smoothstep(0.02, 0.36, noise.get_noise_2d(x, z))
+	var path_x := sin(z * 0.03) * 14.0 + 4.0
+	var path := 1.0 - smoothstep(1.0, 3.2, absf(x - path_x))
+	return maxf(patch, path)
+
+static func make_noise() -> FastNoiseLite:
+	var noise := FastNoiseLite.new()
+	noise.seed = 2030
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.055
+	noise.fractal_octaves = 3
+	return noise
+
+static func make_dirt_mask() -> ImageTexture:
+	var noise := make_noise()
+	var image := Image.create(MASK_SIZE, MASK_SIZE, false, Image.FORMAT_L8)
+	var step := MAP_SIZE / float(MASK_SIZE)
+	for py in range(MASK_SIZE):
+		for px in range(MASK_SIZE):
+			var v := dirt_amount((px + 0.5) * step - MAP_SIZE * 0.5, (py + 0.5) * step - MAP_SIZE * 0.5, noise)
+			image.set_pixel(px, py, Color(v, v, v))
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+var _noise: FastNoiseLite
 
 func initialize(player_node: Node3D) -> void:
 	target = player_node
+	_noise = make_noise()
+	for layer in LAYERS:
+		_meshes.append(_make_clump(layer))
 	_collect_obstacles()
-	_create_multimesh()
-	_rebuild()
+	_update_chunks(1000)
 
 func _process(delta: float) -> void:
-	if target == null or grass_node == null:
+	if target == null:
 		return
-	elapsed += delta
-	if elapsed < update_interval:
+	_elapsed += delta
+	if _elapsed < 0.1:
 		return
-	elapsed = 0.0
-	var center := Vector2(target.global_position.x, target.global_position.z)
-	if center.distance_to(last_center) >= 6.0:
-		_rebuild()
+	_elapsed = 0.0
+	# Pocos bloques nuevos por vez para evitar tirones.
+	_update_chunks(2)
 
-func _hash_cell(x: int, z: int, salt: int) -> float:
-	var n := sin(float(x) * 127.1 + float(z) * 311.7 + float(salt) * 74.7) * 43758.5453
-	return n - floor(n)
+func _update_chunks(budget: int) -> void:
+	var camera := get_viewport().get_camera_3d()
+	var at := camera.global_position if camera else target.global_position
+	var center := Vector2(at.x, at.z)
+	for i in range(LAYERS.size()):
+		var reach: float = LAYERS[i]["fade"].y + CHUNK * 0.75
+		var wanted: Array[Vector2i] = []
+		var cells := int(ceil(reach / CHUNK))
+		var origin := Vector2i(floori(center.x / CHUNK), floori(center.y / CHUNK))
+		for ix in range(-cells, cells + 1):
+			for iz in range(-cells, cells + 1):
+				var key := origin + Vector2i(ix, iz)
+				if _chunk_center(key).distance_to(center) <= reach and not _chunks[i].has(key):
+					wanted.append(key)
+		wanted.sort_custom(func(a, b): return _chunk_center(a).distance_squared_to(center) < _chunk_center(b).distance_squared_to(center))
+		for key in wanted.slice(0, budget):
+			_chunks[i][key] = _build_chunk(i, key)
+		for key in _chunks[i].keys():
+			if _chunk_center(key).distance_to(center) > reach + CHUNK:
+				var node: Node = _chunks[i][key]
+				if node:
+					node.queue_free()
+				_chunks[i].erase(key)
+
+func _chunk_center(key: Vector2i) -> Vector2:
+	return (Vector2(key) + Vector2(0.5, 0.5)) * CHUNK
+
+func _build_chunk(layer_index: int, key: Vector2i) -> MultiMeshInstance3D:
+	var layer: Dictionary = LAYERS[layer_index]
+	var spacing: float = layer["spacing"]
+	var side := int(round(CHUNK / spacing))
+	var cell := CHUNK / float(side)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(key.x, key.y, layer["salt"]))
+	var transforms: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	for ix in range(side):
+		for iz in range(side):
+			var x := key.x * CHUNK + (ix + rng.randf_range(-0.1, 1.1)) * cell
+			var z := key.y * CHUNK + (iz + rng.randf_range(-0.1, 1.1)) * cell
+			var turn := rng.randf() * TAU
+			var size := rng.randf_range(0.7, 1.25)
+			var shade := rng.randf_range(0.85, 1.12)
+			var warmth := rng.randf_range(-0.07, 0.07)
+			var dirt := dirt_amount(x, z, _noise)
+			if rng.randf() < dirt * 0.92 or _excluded(x, z):
+				continue
+			# Ondulaciones de altura: zonas de pasto más alto y más corto.
+			size *= 1.0 + 0.3 * _noise.get_noise_2d(z * 2.3, x * 2.3)
+			size *= 1.0 - dirt * 0.2
+			var basis := Basis(Vector3.UP, turn).scaled(Vector3(size, size, size))
+			transforms.append(Transform3D(basis, Vector3(x, -0.01, z)))
+			colors.append(Color(shade + warmth, shade, shade - warmth * 0.5))
+	if transforms.is_empty():
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _meshes[layer_index]
+	mm.instance_count = transforms.size()
+	# El nodo va en el origen del mundo, así las transformaciones son globales.
+	for n in range(transforms.size()):
+		mm.set_instance_transform(n, transforms[n])
+		mm.set_instance_color(n, colors[n])
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = mm
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return node
+
+func _excluded(x: float, z: float) -> bool:
+	# Solo queda despejado el río (y el pie de cada árbol).
+	var river_x := -75.0 + 35.0 * sin(z * 0.012)
+	var river_width := 9.0 + 3.0 * sin(z * 0.03)
+	if absf(x - river_x) < river_width + 4.0:
+		return true
+	var point := Vector2(x, z)
+	for obstacle in obstacle_data:
+		var safe: float = obstacle["radius"]
+		if point.distance_squared_to(obstacle["point"]) < safe * safe:
+			return true
+	return false
 
 func _collect_obstacles() -> void:
 	obstacle_data.clear()
@@ -39,168 +183,59 @@ func _collect_obstacles() -> void:
 		for item in get_tree().get_nodes_in_group(group_name):
 			if not item is Node3D:
 				continue
-			var clearance := 1.8
-			if item.has_meta("grass_clearance"):
-				clearance = float(item.get_meta("grass_clearance"))
-			obstacle_data.append({
-				"point": Vector2(item.global_position.x, item.global_position.z),
-				"radius": clearance
-			})
+			# Margen chico: el pasto llega hasta el pie de los troncos.
+			var clearance: float = float(item.get_meta("grass_clearance", 1.8)) * 0.2
+			obstacle_data.append({"point": Vector2(item.global_position.x, item.global_position.z), "radius": clearance})
 
-func _blocked(point: Vector2) -> bool:
-	for obstacle in obstacle_data:
-		var center: Vector2 = obstacle["point"]
-		var safe_radius: float = obstacle["radius"]
-		if point.distance_squared_to(center) < safe_radius * safe_radius:
-			return true
-	return false
-
-func _create_multimesh() -> void:
-	var grass_texture := load("res://assets/textures/grass_tuft_alpha.svg") as Texture2D
-	if grass_texture == null:
-		push_warning("No se encontró grass_tuft_alpha.svg")
-		return
-
-	# Briznas finas y curvas en cuatro planos cruzados: evita el aspecto de cono/bloque.
+## Una mata: briznas finas, curvas y afiladas, todas distintas.
+func _make_clump(layer: Dictionary) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(layer["salt"]) * 97
+	var segments: int = layer["segments"]
 	var vertices := PackedVector3Array()
-	var uvs := PackedVector2Array()
 	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for blade_index in range(4):
-		var angle := float(blade_index) * PI * 0.25
-		var width := 0.072 + float(blade_index % 2) * 0.018
-		var height := 0.34 + float((blade_index * 3) % 4) * 0.045
+	var spread: float = layer["spacing"] * 0.45
+	for b in range(layer["blades"]):
+		var root_angle := rng.randf() * TAU
+		var root := Vector3(cos(root_angle), 0.0, sin(root_angle)) * sqrt(rng.randf()) * spread
+		var lean_angle := root_angle + rng.randf_range(-1.3, 1.3)
+		var lean := Vector3(cos(lean_angle), 0.0, sin(lean_angle))
+		var side := lean.cross(Vector3.UP).rotated(Vector3.UP, rng.randf_range(-0.6, 0.6))
+		# Un tercio son briznas cortas que rellenan la base de la mata.
+		var height := rng.randf_range(0.04, 0.11) if b % 3 == 0 else rng.randf_range(0.10, 0.25)
+		var reach := height * rng.randf_range(0.15, 0.75)
+		var width: float = layer["width"] * rng.randf_range(0.65, 1.35)
+		var phase := rng.randf()
 		var base := vertices.size()
-		var blade_points := [
-			Vector3(-width, 0.0, 0.0),
-			Vector3(width, 0.0, 0.0),
-			Vector3(width * 0.58, height * 0.58, 0.025),
-			Vector3(width * 0.06, height, 0.11),
-			Vector3(-width * 0.06, height, 0.11),
-			Vector3(-width * 0.58, height * 0.58, 0.025)
-		]
-		for point in blade_points:
-			vertices.append(point.rotated(Vector3.UP, angle))
-			normals.append(Vector3(0.0, 0.0, 1.0).rotated(Vector3.UP, angle))
-		uvs.append_array(PackedVector2Array([
-			Vector2(0.0, 0.0), Vector2(1.0, 0.0),
-			Vector2(0.78, 0.58), Vector2(0.54, 1.0),
-			Vector2(0.46, 1.0), Vector2(0.22, 0.58)
-		]))
-		indices.append_array(PackedInt32Array([
-			base, base + 1, base + 2,
-			base, base + 2, base + 5,
-			base + 5, base + 2, base + 3,
-			base + 5, base + 3, base + 4
-		]))
-
+		for s in range(segments + 1):
+			var t := float(s) / float(segments)
+			var spine := root + lean * reach * t * t + Vector3.UP * height * (t - 0.22 * t * t) / 0.78
+			var half := side * width * 0.5 * (1.0 - t * t)
+			var points := [spine] if s == segments else [spine - half, spine + half]
+			for p in points:
+				vertices.append(p)
+				normals.append(Vector3.UP)
+				uvs.append(Vector2(phase, t))
+		for s in range(segments):
+			var a := base + s * 2
+			if s == segments - 1:
+				indices.append_array(PackedInt32Array([a, a + 2, a + 1]))
+			else:
+				indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var blade_mesh := ArrayMesh.new()
-	blade_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var shader := Shader.new()
-	shader.code = """
-shader_type spatial;
-render_mode cull_disabled, depth_prepass_alpha, diffuse_burley, specular_schlick_ggx;
-uniform sampler2D grass_texture : source_color, filter_linear_mipmap, repeat_disable;
-void vertex() {
-	float phase = INSTANCE_CUSTOM.r * 6.28318;
-	float height_mask = clamp(UV.y, 0.0, 1.0);
-	float sway = sin(TIME * 1.15 + phase + MODEL_MATRIX[3].x * 0.31 + MODEL_MATRIX[3].z * 0.27) * 0.032;
-	VERTEX.x += sway * height_mask;
-	VERTEX.z += sway * 0.28 * height_mask;
-}
-void fragment() {
-	vec4 blade = texture(grass_texture, UV);
-	float root_shadow = mix(0.42, 1.0, smoothstep(0.03, 0.52, UV.y));
-	float tip_variation = 0.94 + 0.06 * sin(UV.y * 8.0 + INSTANCE_CUSTOM.r * 6.28318);
-	ALBEDO = COLOR.rgb * blade.rgb * root_shadow * tip_variation;
-	ALPHA = blade.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.42;
-	ROUGHNESS = 0.96;
-	METALLIC = 0.0;
-}
-"""
+	shader.code = SHADER
 	var material := ShaderMaterial.new()
 	material.shader = shader
-	material.set_shader_parameter("grass_texture", grass_texture)
-	blade_mesh.surface_set_material(0, material)
-
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_colors = true
-	multimesh.use_custom_data = true
-	multimesh.mesh = blade_mesh
-	multimesh.instance_count = max_instances
-
-	grass_node = MultiMeshInstance3D.new()
-	grass_node.name = "Pasto_MultiMesh_Movil"
-	grass_node.multimesh = multimesh
-	add_child(grass_node)
-
-func _rebuild() -> void:
-	if target == null or grass_node == null:
-		return
-	_collect_obstacles()
-	var center := Vector2(target.global_position.x, target.global_position.z)
-	last_center = center
-	var mm := grass_node.multimesh
-	var count := 0
-	var cells := int(ceil(radius / cell_size))
-	var origin_x := int(floor(center.x / cell_size))
-	var origin_z := int(floor(center.y / cell_size))
-
-	for ix in range(-cells, cells + 1):
-		for iz in range(-cells, cells + 1):
-			if count >= max_instances:
-				break
-			var gx := origin_x + ix
-			var gz := origin_z + iz
-			if _hash_cell(gx, gz, 1) > density:
-				continue
-			var point := Vector2(
-				(float(gx) + _hash_cell(gx, gz, 2)) * cell_size,
-				(float(gz) + _hash_cell(gx, gz, 3)) * cell_size
-			)
-			var distance := point.distance_to(center)
-			if distance > radius:
-				continue
-			# Dos escalas: briznas densas cerca del jugador y cobertura más corta y rala al borde.
-			var radial := distance / radius
-			var local_density := lerpf(density, 0.12, smoothstep(0.42, 1.0, radial))
-			if _hash_cell(gx, gz, 8) > local_density:
-				continue
-
-			var x := point.x
-			var z := point.y
-			# Plaza, caminos principales y corredor del río permanecen despejados.
-			if (absf(x) < 34.0 and absf(z) < 34.0) or (absf(x) < 42.0 and z >= 34.0 and z < 104.0):
-				continue
-			var river_x := -75.0 + 35.0 * sin(z * 0.012)
-			var river_width := 9.0 + 3.0 * sin(z * 0.03)
-			if absf(x - river_x) < river_width + 11.0:
-				continue
-			if _blocked(point):
-				continue
-
-			var fade := 1.0 - smoothstep(0.68, 1.0, radial)
-			var near_scale := 0.52 + _hash_cell(gx, gz, 4) * 0.42
-			var far_scale := 0.24 + _hash_cell(gx, gz, 9) * 0.20
-			var scale := lerpf(near_scale, far_scale, smoothstep(0.38, 0.92, radial)) * (0.10 + fade * 0.90)
-			var rotation := _hash_cell(gx, gz, 5) * TAU
-			var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3.ONE * scale)
-			mm.set_instance_transform(count, Transform3D(basis, Vector3(x, -0.17, z)))
-
-			var variation := _hash_cell(gx, gz, 6)
-			var olive := Color(0.20, 0.31, 0.13).lerp(Color(0.39, 0.46, 0.21), variation * 0.58)
-			var edge_tint := olive.lerp(Color(0.35, 0.37, 0.25), smoothstep(0.55, 1.0, radial))
-			mm.set_instance_color(count, edge_tint)
-			mm.set_instance_custom_data(count, Color(_hash_cell(gx, gz, 7), 0, 0, 1))
-			count += 1
-
-	mm.visible_instance_count = count
+	material.set_shader_parameter("fade_range", layer["fade"])
+	mesh.surface_set_material(0, material)
+	return mesh
