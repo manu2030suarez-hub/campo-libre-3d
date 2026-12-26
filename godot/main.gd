@@ -240,33 +240,119 @@ func _build_player() -> void:
 	else:
 		_add_placeholder_player(visual)
 
-	var weapon_scene := _load_glb("res://assets/armas/Ak47/ak47.glb")
-	if weapon_scene:
-		var weapon := weapon_scene.instantiate()
-		weapon.name = "AK47"
-		weapon.position = Vector3(0.42, 1.05, -0.28)
-		weapon.rotation_degrees = Vector3(0, 90, 0)
-		weapon.scale = Vector3.ONE * 0.45
-		visual.add_child(weapon)
+	_attach_weapon_to_hand(visual)
 
+	# Cámara tercera persona cercana: hombro derecho y avatar algo a la izquierda del centro.
 	camera_pivot = Node3D.new()
-	camera_pivot.position = Vector3(0, 1.55, 0)
+	camera_pivot.name = "CameraPivot"
+	camera_pivot.position = Vector3(0.0, 1.38, 0.0)
 	player.add_child(camera_pivot)
 
 	camera_spring_arm = SpringArm3D.new()
 	camera_spring_arm.name = "CameraSpringArm"
-	camera_spring_arm.position = Vector3(0.75, 0.18, 0.0)
-	camera_spring_arm.spring_length = 3.8
-	camera_spring_arm.margin = 0.15
+	camera_spring_arm.position = Vector3(0.62, 0.08, 0.0)
+	camera_spring_arm.spring_length = 2.85
+	camera_spring_arm.margin = 0.12
 	camera_spring_arm.collision_mask = 1
-	camera_spring_arm.rotation_degrees.x = -7.0
+	camera_spring_arm.rotation_degrees.x = 4.5
 	camera_pivot.add_child(camera_spring_arm)
 
 	game_camera = Camera3D.new()
 	game_camera.name = "ThirdPersonCamera"
-	game_camera.fov = 58.0
+	game_camera.position = Vector3.ZERO
+	game_camera.fov = 55.0
+	game_camera.h_offset = 0.0
+	game_camera.v_offset = -0.08
 	game_camera.current = true
 	camera_spring_arm.add_child(game_camera)
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found:
+			return found
+	return null
+
+func _attach_weapon_to_hand(visual: Node3D) -> void:
+	var weapon_scene := _load_glb("res://assets/armas/Ak47/ak47.glb")
+	if weapon_scene == null:
+		return
+	var weapon := weapon_scene.instantiate() as Node3D
+	if weapon == null:
+		push_warning("El modelo AK47 no tiene una raíz Node3D.")
+		return
+	weapon.name = "AK47"
+	weapon.scale = Vector3.ONE * 0.45
+
+	var skeleton := _find_skeleton(visual)
+	if skeleton:
+		var bone_names: Array[String] = []
+		for i in range(skeleton.get_bone_count()):
+			bone_names.append(skeleton.get_bone_name(i))
+		print("CAMPO LIBRE 3D - HUESOS DEL PERSONAJE: ", bone_names)
+		var right_hand_bone := -1
+		var preferred_tokens := ["righthand", "hand_r", "hand.r", "right_hand", "mixamorig:righthand"]
+		for i in range(skeleton.get_bone_count()):
+			var normalized := skeleton.get_bone_name(i).to_lower().replace(" ", "").replace("-", "_")
+			for token in preferred_tokens:
+				if normalized == token or normalized.ends_with(token):
+					right_hand_bone = i
+					break
+			if right_hand_bone >= 0:
+				break
+		if right_hand_bone >= 0:
+			var hand_attachment := BoneAttachment3D.new()
+			hand_attachment.name = "AK47_ManoDerecha"
+			hand_attachment.bone_name = skeleton.get_bone_name(right_hand_bone)
+			skeleton.add_child(hand_attachment)
+			hand_attachment.add_child(weapon)
+			weapon.position = Vector3(0.035, 0.015, -0.045)
+			weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		else:
+			push_warning("No se encontró hueso de mano derecha. Se usa marcador provisional; revisá el listado de huesos impreso arriba.")
+			var hand_marker := Marker3D.new()
+			hand_marker.name = "MarcadorManoDerecha_AK47"
+			hand_marker.position = Vector3(0.32, 1.18, -0.20)
+			visual.add_child(hand_marker)
+			hand_marker.add_child(weapon)
+			weapon.position = Vector3.ZERO
+			weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	else:
+		push_warning("El personaje GLB no contiene Skeleton3D; no se pudo anclar el AK47 a la mano.")
+		visual.add_child(weapon)
+		weapon.position = Vector3(0.32, 1.18, -0.20)
+		weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+
+func _style_round_button(button: Button, diameter: float, font_size: int = 12) -> void:
+	button.custom_minimum_size = Vector2(diameter, diameter)
+	button.size = Vector2(diameter, diameter)
+	button.add_theme_font_size_override("font_size", font_size)
+	button.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.96))
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.07, 0.09, 0.11, 0.58)
+		style.border_color = Color(0.92, 0.96, 1.0, 0.42)
+		style.set_border_width_all(2)
+		var radius := int(diameter * 0.5)
+		style.corner_radius_top_left = radius
+		style.corner_radius_top_right = radius
+		style.corner_radius_bottom_left = radius
+		style.corner_radius_bottom_right = radius
+		style.content_margin_left = 5.0
+		style.content_margin_right = 5.0
+		style.content_margin_top = 5.0
+		style.content_margin_bottom = 5.0
+		if state == "hover":
+			style.bg_color = Color(0.18, 0.22, 0.25, 0.72)
+		elif state == "pressed":
+			style.bg_color = Color(0.32, 0.38, 0.42, 0.82)
+		elif state == "disabled":
+			style.bg_color = Color(0.07, 0.09, 0.11, 0.30)
+		button.add_theme_stylebox_override(state, style)
 
 func _add_placeholder_player(parent: Node3D) -> void:
 	var body := MeshInstance3D.new()
@@ -304,26 +390,26 @@ func _build_hud() -> void:
 
 	var jump_button := Button.new()
 	jump_button.text = "SALTAR"
-	jump_button.size = Vector2(104, 64)
 	jump_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	jump_button.position = Vector2(-132, -92)
+	jump_button.position = Vector2(-98, -214)
+	_style_round_button(jump_button, 76, 11)
 	jump_button.pressed.connect(func(): player.jump_requested = true)
 	root.add_child(jump_button)
 
 	var run_button := Button.new()
 	run_button.text = "CORRER"
-	run_button.size = Vector2(104, 58)
 	run_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	run_button.position = Vector2(-132, -166)
+	run_button.position = Vector2(-188, -214)
+	_style_round_button(run_button, 76, 11)
 	run_button.button_down.connect(func(): player.run_pressed = true)
 	run_button.button_up.connect(func(): player.run_pressed = false)
 	root.add_child(run_button)
 
 	var crouch_button := Button.new()
 	crouch_button.text = "AGACHAR"
-	crouch_button.size = Vector2(104, 54)
 	crouch_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	crouch_button.position = Vector2(-252, -92)
+	crouch_button.position = Vector2(-278, -214)
+	_style_round_button(crouch_button, 76, 10)
 	crouch_button.toggle_mode = true
 	crouch_button.toggled.connect(func(value: bool):
 		player.crouch_pressed = value
@@ -332,10 +418,10 @@ func _build_hud() -> void:
 	root.add_child(crouch_button)
 
 	var prone_button := Button.new()
-	prone_button.text = "ARRASTRAR"
-	prone_button.size = Vector2(104, 54)
+	prone_button.text = "ARRAST."
 	prone_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	prone_button.position = Vector2(-252, -156)
+	prone_button.position = Vector2(-278, -126)
+	_style_round_button(prone_button, 76, 10)
 	prone_button.toggle_mode = true
 	prone_button.toggled.connect(func(value: bool):
 		player.prone_pressed = value
@@ -345,18 +431,18 @@ func _build_hud() -> void:
 
 	var aim_button := Button.new()
 	aim_button.text = "APUNTAR"
-	aim_button.size = Vector2(104, 54)
 	aim_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	aim_button.position = Vector2(-252, -220)
+	aim_button.position = Vector2(-188, -126)
+	_style_round_button(aim_button, 76, 10)
 	aim_button.toggle_mode = true
 	aim_button.toggled.connect(func(value: bool): player.aim_pressed = value)
 	root.add_child(aim_button)
 
 	var fire_button := Button.new()
 	fire_button.text = "DISPARAR"
-	fire_button.size = Vector2(116, 68)
 	fire_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	fire_button.position = Vector2(-132, -246)
+	fire_button.position = Vector2(-128, -126)
+	_style_round_button(fire_button, 112, 12)
 	fire_button.pressed.connect(_shoot)
 	root.add_child(fire_button)
 
@@ -425,12 +511,12 @@ func _process(delta: float) -> void:
 	if player:
 		player.mobile_direction = joystick
 	if game_camera and player:
-		var target_fov := 58.0
+		var target_fov := 55.0
 		if player.aim_pressed:
-			target_fov = 43.0
+			target_fov = 42.0
 		elif player.run_pressed and player.mobile_direction.length() > 0.08:
-			target_fov = 62.0
-		game_camera.fov = lerpf(game_camera.fov, target_fov, 1.0 - exp(-delta * 7.0))
+			target_fov = 58.0
+		game_camera.fov = lerpf(game_camera.fov, target_fov, 1.0 - exp(-delta * 6.5))
 	if player:
 		if status_label:
 			status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
