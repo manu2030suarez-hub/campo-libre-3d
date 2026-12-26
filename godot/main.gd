@@ -13,8 +13,11 @@ var game_camera: Camera3D
 var camera_spring_arm: SpringArm3D
 var joystick := Vector2.ZERO
 var touch_look_id := -1
-var run_touch_ids: Array[int] = []
 var run_button_control: Button
+var joystick_pad: Control
+var action_buttons: Dictionary = {}
+var active_touch_actions: Dictionary = {}
+var joystick_touch_id := -1
 var last_look := Vector2.ZERO
 var status_label: Label
 var ammo := 30
@@ -392,11 +395,11 @@ func _build_hud() -> void:
 	root.add_child(status_label)
 
 	var pad := Control.new()
+	joystick_pad = pad
 	pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	pad.position = Vector2(24, -184)
 	pad.custom_minimum_size = Vector2(160, 160)
 	pad.size = Vector2(160, 160)
-	pad.gui_input.connect(_on_joystick_input)
 	root.add_child(pad)
 	pad.draw.connect(func(): _draw_joystick(pad))
 
@@ -405,17 +408,18 @@ func _build_hud() -> void:
 	jump_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	jump_button.position = Vector2(-98, -214)
 	_style_round_button(jump_button, 76, 11)
-	jump_button.pressed.connect(func(): player.jump_requested = true)
+	jump_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(jump_button)
+	action_buttons["jump"] = jump_button
 
 	run_button_control = Button.new()
 	run_button_control.text = "CORRER"
 	run_button_control.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	run_button_control.position = Vector2(-188, -214)
 	_style_round_button(run_button_control, 76, 11)
-	run_button_control.button_down.connect(func(): player.run_pressed = true)
-	run_button_control.button_up.connect(func(): player.run_pressed = run_touch_ids.size() > 0)
+	run_button_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(run_button_control)
+	action_buttons["run"] = run_button_control
 
 	var crouch_button := Button.new()
 	crouch_button.text = "AGACHAR"
@@ -423,11 +427,9 @@ func _build_hud() -> void:
 	crouch_button.position = Vector2(-278, -214)
 	_style_round_button(crouch_button, 76, 10)
 	crouch_button.toggle_mode = true
-	crouch_button.toggled.connect(func(value: bool):
-		player.crouch_pressed = value
-		if value: player.prone_pressed = false
-	)
+	crouch_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(crouch_button)
+	action_buttons["crouch"] = crouch_button
 
 	var prone_button := Button.new()
 	prone_button.text = "ARRAST."
@@ -435,11 +437,9 @@ func _build_hud() -> void:
 	prone_button.position = Vector2(-278, -126)
 	_style_round_button(prone_button, 76, 10)
 	prone_button.toggle_mode = true
-	prone_button.toggled.connect(func(value: bool):
-		player.prone_pressed = value
-		if value: player.crouch_pressed = false
-	)
+	prone_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(prone_button)
+	action_buttons["prone"] = prone_button
 
 	var aim_button := Button.new()
 	aim_button.text = "APUNTAR"
@@ -447,65 +447,97 @@ func _build_hud() -> void:
 	aim_button.position = Vector2(-188, -126)
 	_style_round_button(aim_button, 76, 10)
 	aim_button.toggle_mode = true
-	aim_button.toggled.connect(func(value: bool): player.aim_pressed = value)
+	aim_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(aim_button)
+	action_buttons["aim"] = aim_button
 
 	var fire_button := Button.new()
 	fire_button.text = "DISPARAR"
 	fire_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	fire_button.position = Vector2(-128, -126)
 	_style_round_button(fire_button, 112, 12)
-	fire_button.pressed.connect(_shoot)
+	fire_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(fire_button)
+	action_buttons["fire"] = fire_button
 
 func _draw_joystick(pad: Control) -> void:
 	pad.draw_circle(Vector2(80, 80), 68, Color(1, 1, 1, 0.18))
 	pad.draw_arc(Vector2(80, 80), 68, 0, TAU, 48, Color(1, 1, 1, 0.55), 3)
 	pad.draw_circle(Vector2(80, 80) + joystick * 42.0, 27, Color(1, 1, 1, 0.65))
 
-func _on_joystick_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		if event.pressed:
-			joystick = _joystick_vector(event.position)
-		else:
-			joystick = Vector2.ZERO
-	elif event is InputEventScreenDrag:
-		joystick = _joystick_vector(event.position)
-	elif event is InputEventMouseButton:
-		joystick = _joystick_vector(event.position) if event.pressed else Vector2.ZERO
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		joystick = _joystick_vector(event.position)
-
 func _joystick_vector(point: Vector2) -> Vector2:
 	var center := Vector2(80, 80)
 	var v := ((point - center) / 58.0).limit_length(1.0)
-	return Vector2(v.x, -v.y)
+	# En pantalla Y negativo es arriba; Godot usa -Z como adelante.
+	return Vector2(v.x, v.y)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
-		# Seguimiento independiente del dedo que mantiene CORRER: permite
-		# sostener el joystick con otro dedo y saltar sin perder la carrera.
 		if event.pressed:
-			if run_button_control and run_button_control.get_global_rect().has_point(event.position):
-				if not run_touch_ids.has(event.index):
-					run_touch_ids.append(event.index)
-				player.run_pressed = true
+			var touch_id: int = event.index
+			var action := ""
+			for key in action_buttons.keys():
+				var control: Control = action_buttons[key]
+				if control.get_global_rect().has_point(event.position):
+					action = String(key)
+					break
+			if not action.is_empty():
+				active_touch_actions[touch_id] = action
+				match action:
+					"run":
+						player.run_pressed = true
+					"jump":
+						player.jump_requested = true
+					"crouch":
+						var value := not player.crouch_pressed
+						player.crouch_pressed = value
+						if value:
+							player.prone_pressed = false
+						(action_buttons["crouch"] as Button).button_pressed = value
+						(action_buttons["prone"] as Button).button_pressed = false
+					"prone":
+						var value := not player.prone_pressed
+						player.prone_pressed = value
+						if value:
+							player.crouch_pressed = false
+						(action_buttons["prone"] as Button).button_pressed = value
+						(action_buttons["crouch"] as Button).button_pressed = false
+					"aim":
+						player.aim_pressed = not player.aim_pressed
+						(action_buttons["aim"] as Button).button_pressed = player.aim_pressed
+					"fire":
+						_shoot()
+				return
+			if joystick_pad and joystick_pad.get_global_rect().has_point(event.position):
+				joystick_touch_id = touch_id
+				var local_point := joystick_pad.get_global_transform().affine_inverse() * event.position
+				joystick = _joystick_vector(local_point)
+				return
+			var viewport_size := get_viewport().get_visible_rect().size
+			if event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
+				touch_look_id = touch_id
+				last_look = event.position
 		else:
-			if run_touch_ids.has(event.index):
-				run_touch_ids.erase(event.index)
-				player.run_pressed = run_touch_ids.size() > 0
-		var viewport_size := get_viewport().get_visible_rect().size
-		# Reserve the lower-right strip for action buttons; only the free screen area rotates the camera.
-		if event.pressed and event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
-			touch_look_id = event.index
+			var released_id: int = event.index
+			if active_touch_actions.has(released_id):
+				var action: String = active_touch_actions[released_id]
+				active_touch_actions.erase(released_id)
+				if action == "run":
+					player.run_pressed = false
+			if released_id == joystick_touch_id:
+				joystick_touch_id = -1
+				joystick = Vector2.ZERO
+			if released_id == touch_look_id:
+				touch_look_id = -1
+	elif event is InputEventScreenDrag:
+		if event.index == joystick_touch_id and joystick_pad:
+			var local_point := joystick_pad.get_global_transform().affine_inverse() * event.position
+			joystick = _joystick_vector(local_point)
+		elif event.index == touch_look_id:
+			var look_delta: Vector2 = event.position - last_look
 			last_look = event.position
-		elif not event.pressed and event.index == touch_look_id:
-			touch_look_id = -1
-	elif event is InputEventScreenDrag and event.index == touch_look_id:
-		var look_delta: Vector2 = event.position - last_look
-		last_look = event.position
-		player.rotate_y(-look_delta.x * 0.006)
-		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - look_delta.y * 0.004, -0.65, 0.35)
+			player.rotate_y(-look_delta.x * 0.006)
+			camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - look_delta.y * 0.004, -0.65, 0.35)
 
 func _shoot() -> void:
 	if shot_cooldown > 0.0 or ammo <= 0 or not camera_pivot:
