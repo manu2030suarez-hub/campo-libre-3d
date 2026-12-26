@@ -128,7 +128,15 @@ func _physics_process(delta: float) -> void:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var moving := input_dir.length() > 0.08
 	var moving_backwards := input_dir.y > 0.15
-	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	var direction := Vector3.ZERO
+	if camera_pivot:
+		var camera_right: Vector3 = camera_pivot.global_transform.basis.x
+		var camera_forward: Vector3 = -camera_pivot.global_transform.basis.z
+		camera_right.y = 0.0
+		camera_forward.y = 0.0
+		direction = (camera_right.normalized() * input_dir.x + camera_forward.normalized() * -input_dir.y).normalized()
+	else:
+		direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	if moving and visual_root:
 		var local_direction: Vector3 = global_transform.basis.inverse() * direction
 		visual_root.rotation.y = atan2(-local_direction.x, -local_direction.z)
