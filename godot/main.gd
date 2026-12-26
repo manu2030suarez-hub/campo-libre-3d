@@ -814,6 +814,7 @@ func _input(event: InputEvent) -> void:
 				joystick_touch_id = touch_id
 				var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 				joystick = _joystick_vector(local_point)
+				joystick_pad.queue_redraw()
 				return
 			var viewport_size := get_viewport().get_visible_rect().size
 			if event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
@@ -833,12 +834,15 @@ func _input(event: InputEvent) -> void:
 			if released_id == joystick_touch_id:
 				joystick_touch_id = -1
 				joystick = Vector2.ZERO
+				if joystick_pad:
+					joystick_pad.queue_redraw()
 			if released_id == touch_look_id:
 				touch_look_id = -1
 	elif event is InputEventScreenDrag:
 		if event.index == joystick_touch_id and joystick_pad:
 			var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 			joystick = _joystick_vector(local_point)
+			joystick_pad.queue_redraw()
 		elif event.index == touch_look_id:
 			var look_delta: Vector2 = event.position - last_look
 			last_look = event.position
