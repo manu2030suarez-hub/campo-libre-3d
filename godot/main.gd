@@ -13,6 +13,8 @@ var game_camera: Camera3D
 var camera_spring_arm: SpringArm3D
 var joystick := Vector2.ZERO
 var touch_look_id := -1
+var run_touch_ids: Array[int] = []
+var run_button_control: Button
 var last_look := Vector2.ZERO
 var status_label: Label
 var ammo := 30
@@ -406,14 +408,14 @@ func _build_hud() -> void:
 	jump_button.pressed.connect(func(): player.jump_requested = true)
 	root.add_child(jump_button)
 
-	var run_button := Button.new()
-	run_button.text = "CORRER"
-	run_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	run_button.position = Vector2(-188, -214)
-	_style_round_button(run_button, 76, 11)
-	run_button.button_down.connect(func(): player.run_pressed = true)
-	run_button.button_up.connect(func(): player.run_pressed = false)
-	root.add_child(run_button)
+	run_button_control = Button.new()
+	run_button_control.text = "CORRER"
+	run_button_control.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	run_button_control.position = Vector2(-188, -214)
+	_style_round_button(run_button_control, 76, 11)
+	run_button_control.button_down.connect(func(): player.run_pressed = true)
+	run_button_control.button_up.connect(func(): player.run_pressed = run_touch_ids.size() > 0)
+	root.add_child(run_button_control)
 
 	var crouch_button := Button.new()
 	crouch_button.text = "AGACHAR"
@@ -481,6 +483,16 @@ func _joystick_vector(point: Vector2) -> Vector2:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
+		# Seguimiento independiente del dedo que mantiene CORRER: permite
+		# sostener el joystick con otro dedo y saltar sin perder la carrera.
+		if run_button_control and run_button_control.get_global_rect().has_point(event.position):
+			if event.pressed:
+				if not run_touch_ids.has(event.index):
+					run_touch_ids.append(event.index)
+				player.run_pressed = true
+		elif not event.pressed and run_touch_ids.has(event.index):
+			run_touch_ids.erase(event.index)
+			player.run_pressed = run_touch_ids.size() > 0
 		var viewport_size := get_viewport().get_visible_rect().size
 		# Reserve the lower-right strip for action buttons; only the free screen area rotates the camera.
 		if event.pressed and event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
