@@ -83,7 +83,7 @@ void sky() {
 	var ground_uvs := PackedVector2Array()
 	var ground_normals := PackedVector3Array()
 	var ground_indices := PackedInt32Array()
-	var ground_segments := 300
+	var ground_segments := 180
 	var ground_step := 600.0 / float(ground_segments)
 	for iz in range(ground_segments + 1):
 		var z := -300.0 + float(iz) * ground_step
@@ -633,7 +633,7 @@ void fragment() {
 	field_multi.use_colors = true
 	field_multi.use_custom_data = true
 	field_multi.mesh = blade_mesh
-	field_multi.instance_count = 11700
+	field_multi.instance_count = 4500
 	var field_count := 0
 	var cell := 0.85
 	var half := 54
@@ -642,7 +642,7 @@ void fragment() {
 			var x := (float(i) + _grass_hash(float(i), float(k), 1.0)) * cell
 			var z := (float(k) + _grass_hash(float(i), float(k), 2.0)) * cell
 			var far := Vector2(x, z).length() / (float(half) * cell)
-			if far > 1.0 or _grass_hash(float(i), float(k), 3.0) < 0.12:
+			if far > 1.0 or _grass_hash(float(i), float(k), 3.0) < 0.62:
 				continue
 			if (absf(x) < 34.0 and absf(z) < 34.0) or (absf(x) < 42.0 and z >= 34.0 and z < 104.0):
 				continue
@@ -653,7 +653,7 @@ void fragment() {
 			var dirt_patch := _grass_smooth(_grass_patch(x * 2.3 + 40.0, z * 2.3 - 17.0), 1.0, 1.7)
 			if maxf(dirt_path, dirt_patch) > 0.25:
 				continue
-			if field_count >= 11700:
+			if field_count >= 4500:
 				break
 			var fade := _grass_smooth(far, 0.7, 1.0)
 			var size := (0.45 + _grass_hash(float(i), float(k), 4.0) * 0.8) * (1.0 - fade)
@@ -667,7 +667,7 @@ void fragment() {
 			field_count += 1
 	field_multi.visible_instance_count = field_count
 	var field_instance := MultiMeshInstance3D.new()
-	field_instance.name = "Pasto_Texturizado_Campo_11700"
+	field_instance.name = "Pasto_Texturizado_Campo_4500"
 	field_instance.multimesh = field_multi
 	add_child(field_instance)
 
@@ -677,13 +677,13 @@ void fragment() {
 	bed_multi.use_colors = true
 	bed_multi.use_custom_data = true
 	bed_multi.mesh = blade_mesh
-	bed_multi.instance_count = 4800
+	bed_multi.instance_count = 1200
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261226
 	var count := 0
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			for i in range(1200):
+			for i in range(300):
 				var x: float = sx * rng.randf_range(5.65, 19.75)
 				var z: float = sz * rng.randf_range(5.65, 19.75)
 				var size := rng.randf_range(0.72, 1.28)
@@ -1106,9 +1106,9 @@ func _input(event: InputEvent) -> void:
 func _update_joystick_auto_run() -> void:
 	# Carrera automática al empujar el joystick casi hasta el borde superior.
 	# La histéresis evita que el sprint parpadee por pequeñas variaciones del dedo.
-	if joystick.y <= -0.84:
+	if joystick.y <= -0.52:
 		joystick_auto_run = true
-	elif joystick.y >= -0.68:
+	elif joystick.y >= -0.42:
 		joystick_auto_run = false
 	_update_run_state()
 
