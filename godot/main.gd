@@ -773,7 +773,6 @@ func _set_action_icon(button: Button, path: String, label: String) -> void:
 	if texture:
 		button.icon = texture
 		button.expand_icon = true
-		button.icon_max_width = 42
 	button.text = ""
 	button.tooltip_text = label
 
