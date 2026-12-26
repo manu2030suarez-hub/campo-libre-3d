@@ -66,6 +66,11 @@ jobs:
           use_preset_export_path: true
           verbose: true
 
+      - name: Copy exported APK to artifact path
+        run: |
+          mkdir -p build
+          cp "$HOME/.local/share/godot/builds/Android/CampoLibre3D.apk" build/CampoLibre3D.apk
+
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
