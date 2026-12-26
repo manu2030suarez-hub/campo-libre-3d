@@ -489,18 +489,18 @@ func _input(event: InputEvent) -> void:
 					"jump":
 						player.jump_requested = true
 					"crouch":
-						var value := not player.crouch_pressed
-						player.crouch_pressed = value
-						if value:
+						var crouch_value := not player.crouch_pressed
+						player.crouch_pressed = crouch_value
+						if crouch_value:
 							player.prone_pressed = false
-						(action_buttons["crouch"] as Button).button_pressed = value
+						(action_buttons["crouch"] as Button).button_pressed = crouch_value
 						(action_buttons["prone"] as Button).button_pressed = false
 					"prone":
-						var value := not player.prone_pressed
-						player.prone_pressed = value
-						if value:
+						var prone_value := not player.prone_pressed
+						player.prone_pressed = prone_value
+						if prone_value:
 							player.crouch_pressed = false
-						(action_buttons["prone"] as Button).button_pressed = value
+						(action_buttons["prone"] as Button).button_pressed = prone_value
 						(action_buttons["crouch"] as Button).button_pressed = false
 					"aim":
 						player.aim_pressed = not player.aim_pressed
@@ -523,7 +523,11 @@ func _input(event: InputEvent) -> void:
 				var action: String = active_touch_actions[released_id]
 				active_touch_actions.erase(released_id)
 				if action == "run":
-					player.run_pressed = false
+					var another_run_touch := false
+					for held_action in active_touch_actions.values():
+						if held_action == "run":
+							another_run_touch = true
+					player.run_pressed = another_run_touch
 			if released_id == joystick_touch_id:
 				joystick_touch_id = -1
 				joystick = Vector2.ZERO
