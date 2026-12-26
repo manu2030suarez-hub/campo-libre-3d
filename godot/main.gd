@@ -186,15 +186,9 @@ void fragment() {
 
 	// Micro-relieve procedural económico para GL Compatibility.
 	float h = fbm(p * 2.4) * 0.025 + noise21(p * 9.0) * 0.006;
-	vec3 dx = dFdx(world_pos);
-	vec3 dy = dFdy(world_pos);
 	float hx = dFdx(h);
 	float hy = dFdy(h);
-	vec3 perturb = cross(dx + vec3(0.0, hx * 18.0, 0.0),
-		dy + vec3(0.0, hy * 18.0, 0.0));
-	if (length(perturb) > 0.0001) {
-		NORMAL = normalize(perturb);
-	}
+	NORMAL = normalize(NORMAL + vec3(-hx * 0.35, -hy * 0.35, 0.0));
 }
 
 	var ground_material := ShaderMaterial.new()
