@@ -13,6 +13,8 @@ var joystick := Vector2.ZERO
 var touch_look_id := -1
 var last_look := Vector2.ZERO
 var status_label: Label
+var ammo := 30
+var shot_cooldown := 0.0
 
 func _ready() -> void:
 	_build_world()
@@ -161,6 +163,15 @@ func _build_player() -> void:
 	else:
 		_add_placeholder_player(visual)
 
+	var weapon_scene := _load_glb("res://assets/armas/Ak47/ak47.glb")
+	if weapon_scene:
+		var weapon := weapon_scene.instantiate()
+		weapon.name = "AK47"
+		weapon.position = Vector3(0.42, 1.05, -0.28)
+		weapon.rotation_degrees = Vector3(0, 90, 0)
+		weapon.scale = Vector3.ONE * 0.45
+		visual.add_child(weapon)
+
 	camera_pivot = Node3D.new()
 	camera_pivot.position = Vector3(0, 1.5, 0)
 	player.add_child(camera_pivot)
@@ -220,6 +231,14 @@ func _build_hud() -> void:
 	run_button.button_up.connect(func(): player.run_pressed = false)
 	root.add_child(run_button)
 
+	var fire_button := Button.new()
+	fire_button.text = "DISPARAR"
+	fire_button.size = Vector2(116, 68)
+	fire_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	fire_button.position = Vector2(-132, -246)
+	fire_button.pressed.connect(_shoot)
+	root.add_child(fire_button)
+
 func _draw_joystick(pad: Control) -> void:
 	pad.draw_circle(Vector2(80, 80), 68, Color(1, 1, 1, 0.18))
 	pad.draw_arc(Vector2(80, 80), 68, 0, TAU, 48, Color(1, 1, 1, 0.55), 3)
@@ -255,8 +274,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		player.rotate_y(-delta.x * 0.006)
 		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - delta.y * 0.004, -0.65, 0.35)
 
-func _process(_delta: float) -> void:
+func _shoot() -> void:
+	if shot_cooldown > 0.0 or ammo <= 0 or not camera_pivot:
+		return
+	shot_cooldown = 0.12
+	ammo -= 1
+	var camera := camera_pivot.get_child(0) as Camera3D
+	if camera:
+		var origin := camera.global_position
+		var finish := origin - camera.global_transform.basis.z * 120.0
+		var query := PhysicsRayQueryParameters3D.create(origin, finish)
+		query.exclude = [player]
+		get_world_3d().direct_space_state.intersect_ray(query)
+	if status_label:
+		status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
+
+func _process(delta: float) -> void:
+	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	if player:
 		player.mobile_direction = joystick
 		if status_label:
-			status_label.text = "CAMPO LIBRE 3D · MAPA DE PRUEBA"
+			status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
