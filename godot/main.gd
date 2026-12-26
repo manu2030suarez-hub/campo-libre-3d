@@ -132,7 +132,237 @@ func _spawn_clouds() -> void:
 func _spawn_map_assets() -> void:
 	_spawn_plaza()
 	_spawn_plaza_trees()
+	_spawn_river()
 	_spawn_field_grass()
+
+func _river_center_x(z: float) -> float:
+	return -75.0 + 35.0 * sin(z * 0.012)
+
+func _river_half_width(z: float) -> float:
+	return 9.0 + 3.0 * sin(z * 0.03)
+
+func _river_channel_height(x: float, z: float) -> float:
+	var half_width := _river_half_width(z)
+	var distance := absf(x - _river_center_x(z))
+	var t := clampf((distance - half_width * 0.55) / (half_width * 0.45 + 2.5), 0.0, 1.0)
+	t = t * t * (3.0 - 2.0 * t)
+	return lerpf(-0.95, 0.0, t)
+
+func _spawn_river() -> void:
+	# Cauce sinuoso basado en el río del HTML original, con orillas y agua animada.
+	var segments := 160
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for i in range(segments + 1):
+		var z := lerpf(-130.0, 130.0, float(i) / float(segments))
+		var center := _river_center_x(z)
+		var half_width := _river_half_width(z) * 0.94
+		vertices.append(Vector3(center - half_width, -0.34, z))
+		vertices.append(Vector3(center + half_width, -0.34, z))
+		uvs.append(Vector2(0.0, float(i) / float(segments) * 12.0))
+		uvs.append(Vector2(1.0, float(i) / float(segments) * 12.0))
+		normals.append(Vector3.UP)
+		normals.append(Vector3.UP)
+		if i < segments:
+			var a := i * 2
+			indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
+	var water_arrays := []
+	water_arrays.resize(Mesh.ARRAY_MAX)
+	water_arrays[Mesh.ARRAY_VERTEX] = vertices
+	water_arrays[Mesh.ARRAY_TEX_UV] = uvs
+	water_arrays[Mesh.ARRAY_NORMAL] = normals
+	water_arrays[Mesh.ARRAY_INDEX] = indices
+	var water_mesh := ArrayMesh.new()
+	water_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, water_arrays)
+
+	var water_shader := Shader.new()
+	water_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque;
+void vertex() {
+	float wave_a = sin(VERTEX.x * 0.19 + VERTEX.z * 0.13 + TIME * 1.3);
+	float wave_b = sin(VERTEX.z * 0.33 - TIME * 1.8);
+	VERTEX.y += wave_a * 0.025 + wave_b * 0.018;
+}
+void fragment() {
+	float edge = abs(UV.x - 0.5) * 2.0;
+	float wave_a = sin(UV.y * 19.0 + TIME * 1.7 + UV.x * 4.0);
+	float wave_b = sin(UV.y * 37.0 - TIME * 1.2 + UV.x * 8.0);
+	float glint = smoothstep(0.72, 0.98, wave_a * 0.5 + wave_b * 0.25 + 0.35);
+	vec3 deep = vec3(0.035, 0.20, 0.27);
+	vec3 shallow = vec3(0.25, 0.43, 0.36);
+	vec3 water_color = mix(deep, shallow, smoothstep(0.48, 0.96, edge));
+	water_color = mix(water_color, vec3(0.72, 0.82, 0.79), glint * 0.22);
+	float foam = smoothstep(0.91, 1.0, edge) * (0.45 + 0.35 * sin(UV.y * 31.0 + TIME * 1.6));
+	ALBEDO = mix(water_color, vec3(0.88, 0.92, 0.87), clamp(foam, 0.0, 0.65));
+	ROUGHNESS = 0.18;
+	METALLIC = 0.08;
+}
+"""
+	var water_material := ShaderMaterial.new()
+	water_material.shader = water_shader
+	var water_instance := MeshInstance3D.new()
+	water_instance.name = "Rio_Agua_Animada"
+	water_instance.mesh = water_mesh
+	water_instance.material_override = water_material
+	add_child(water_instance)
+
+	# Dos franjas de arena/tierra definen las orillas siguiendo las curvas del cauce.
+	for side in [-1.0, 1.0]:
+		var bank_vertices := PackedVector3Array()
+		var bank_uvs := PackedVector2Array()
+		var bank_normals := PackedVector3Array()
+		var bank_indices := PackedInt32Array()
+		for i in range(segments + 1):
+			var z := lerpf(-130.0, 130.0, float(i) / float(segments))
+			var center := _river_center_x(z)
+			var half_width := _river_half_width(z)
+			var inner_x := center + side * half_width * 0.88
+			var outer_x := center + side * (half_width + 2.8)
+			bank_vertices.append(Vector3(inner_x, -0.025, z))
+			bank_vertices.append(Vector3(outer_x, 0.012, z))
+			bank_uvs.append(Vector2(0.0, float(i) / float(segments) * 8.0))
+			bank_uvs.append(Vector2(1.0, float(i) / float(segments) * 8.0))
+			bank_normals.append(Vector3.UP)
+			bank_normals.append(Vector3.UP)
+			if i < segments:
+				var a := i * 2
+				if side < 0.0:
+					bank_indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
+				else:
+					bank_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+		var bank_arrays := []
+		bank_arrays.resize(Mesh.ARRAY_MAX)
+		bank_arrays[Mesh.ARRAY_VERTEX] = bank_vertices
+		bank_arrays[Mesh.ARRAY_TEX_UV] = bank_uvs
+		bank_arrays[Mesh.ARRAY_NORMAL] = bank_normals
+		bank_arrays[Mesh.ARRAY_INDEX] = bank_indices
+		var bank_mesh := ArrayMesh.new()
+		bank_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bank_arrays)
+		var bank_material := StandardMaterial3D.new()
+		bank_material.albedo_color = Color(0.48, 0.37, 0.23)
+		bank_material.roughness = 1.0
+		var bank_instance := MeshInstance3D.new()
+		bank_instance.name = "Orilla_Rio"
+		bank_instance.mesh = bank_mesh
+		bank_instance.material_override = bank_material
+		add_child(bank_instance)
+
+	# Tres puentes de madera, como en el mapa web.
+	for z in [-100.0, 0.0, 100.0]:
+		var bridge_x := _river_center_x(z)
+		var bridge := StaticBody3D.new()
+		bridge.name = "Puente_Rio"
+		bridge.position = Vector3(bridge_x, 1.05, z)
+		var deck := MeshInstance3D.new()
+		var deck_mesh := BoxMesh.new()
+		deck_mesh.size = Vector3(46.0, 0.28, 5.8)
+		deck.mesh = deck_mesh
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color(0.31, 0.22, 0.13)
+		wood.roughness = 0.92
+		deck.material_override = wood
+		bridge.add_child(deck)
+		var deck_collision := CollisionShape3D.new()
+		var deck_shape := BoxShape3D.new()
+		deck_shape.size = deck_mesh.size
+		deck_collision.shape = deck_shape
+		bridge.add_child(deck_collision)
+		for side in [-1.0, 1.0]:
+			var rail := MeshInstance3D.new()
+			var rail_mesh := BoxMesh.new()
+			rail_mesh.size = Vector3(46.0, 0.12, 0.14)
+			rail.mesh = rail_mesh
+			rail.position = Vector3(0, 0.92, side * 2.8)
+			rail.material_override = wood
+			bridge.add_child(rail)
+		add_child(bridge)
+
+func _spawn_field_grass() -> void:
+	# Textura alfa de matas de hojas, equivalente a la textura Canvas del HTML.
+	var grass_texture := load("res://assets/textures/grass_tuft_alpha.svg") as Texture2D
+	if grass_texture == null:
+		push_warning("No se pudo cargar la textura original de matas de pasto.")
+		return
+
+	var blade_mesh := ArrayMesh.new()
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for angle in [0.0, 1.0471976, 2.0943951]:
+		var base := vertices.size()
+		var corners := [
+			Vector3(-0.35, 0.0, 0.0),
+			Vector3(0.35, 0.0, 0.0),
+			Vector3(0.35, 0.42, 0.0),
+			Vector3(-0.35, 0.42, 0.0)
+		]
+		for corner in corners:
+			vertices.append(corner.rotated(Vector3.UP, angle) + Vector3(0.0, 0.20, 0.0))
+			normals.append(Vector3.UP)
+		uvs.append_array(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]))
+		indices.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	blade_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	var grass_shader := Shader.new()
+	grass_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, depth_prepass_alpha;
+uniform sampler2D grass_texture : source_color, filter_linear_mipmap, repeat_disable;
+void vertex() {
+	float phase = INSTANCE_CUSTOM.r * 6.28318;
+	float sway = sin(TIME * 1.7 + phase + MODEL_MATRIX[3].x * 0.6 + MODEL_MATRIX[3].z * 0.4) * 0.07;
+	VERTEX.x += sway * UV.y;
+}
+void fragment() {
+	vec4 blade = texture(grass_texture, UV);
+	ALBEDO = COLOR.rgb * blade.rgb;
+	ALPHA = blade.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.45;
+	ROUGHNESS = 1.0;
+}
+"""
+	var grass_material := ShaderMaterial.new()
+	grass_material.shader = grass_shader
+	grass_material.set_shader_parameter("grass_texture", grass_texture)
+	blade_mesh.surface_set_material(0, grass_material)
+
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
+	multi.use_custom_data = true
+	multi.mesh = blade_mesh
+	multi.instance_count = 4800
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261226
+	var count := 0
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			for i in range(1200):
+				var x: float = sx * rng.randf_range(5.65, 19.75)
+				var z: float = sz * rng.randf_range(5.65, 19.75)
+				var size := rng.randf_range(0.72, 1.28)
+				var rotation := rng.randf_range(0.0, TAU)
+				var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3(size, size, size))
+				multi.set_instance_transform(count, Transform3D(basis, Vector3(x, 0.29, z)))
+				var tint := Color(0.70, 0.60, 0.27) if rng.randf() < 0.48 else Color(0.40, 0.44, 0.18)
+				multi.set_instance_color(count, tint)
+				multi.set_instance_custom_data(count, Color(rng.randf(), rng.randf(), rng.randf(), 1.0))
+				count += 1
+	var grass_instance := MultiMeshInstance3D.new()
+	grass_instance.name = "Pasto_Texturizado_HTML_Con_Viento"
+	grass_instance.multimesh = multi
+	add_child(grass_instance)
+
 
 func _plaza_box(label: String, size: Vector3, at: Vector3, color: Color, solid: bool = false) -> Node3D:
 	var parent: Node3D
