@@ -374,43 +374,94 @@ func _spawn_plaza_trees() -> void:
 			_add_tree_trunk_collision(tree, file_name)
 
 func _spawn_field_grass() -> void:
-	# Hierba 3D ligera en los canteros de la plaza; evita caminos, calles y edificios.
+	# Césped inspirado en el HTML original: matas cruzadas, variación de tonos y viento.
+	# MultiMesh agrupa miles de matas en una sola instancia para cuidar el rendimiento móvil.
 	var blade_mesh := ArrayMesh.new()
 	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for angle in [0.0, 1.047, 2.094]:
+	var half_width := 0.14
+	var blade_height := 0.58
+	for angle in [0.0, 1.0472, 2.0944]:
 		var base := vertices.size()
-		var dir := Vector3(cos(angle), 0, sin(angle)) * 0.16
-		vertices.append(Vector3(-dir.x, 0, -dir.z))
-		vertices.append(Vector3(dir.x, 0, dir.z))
-		vertices.append(Vector3(dir.x * 0.18, 0.48, dir.z * 0.18))
+		var left := Vector3(-half_width, 0.0, 0.0).rotated(Vector3.UP, angle)
+		var right := Vector3(half_width, 0.0, 0.0).rotated(Vector3.UP, angle)
+		var tip := Vector3(0.025, blade_height, 0.0).rotated(Vector3.UP, angle)
+		vertices.append(left)
+		vertices.append(right)
+		vertices.append(tip)
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(0.59, 1.0))
 		indices.append_array(PackedInt32Array([base, base + 1, base + 2]))
+		# Segunda cara para que la brizna se vea desde ambos lados.
+		vertices.append(right)
+		vertices.append(left)
+		vertices.append(tip)
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(0.59, 1.0))
+		indices.append_array(PackedInt32Array([base + 3, base + 4, base + 5]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	blade_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.36, 0.49, 0.19)
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	blade_mesh.surface_set_material(0, mat)
+
+	var grass_shader := Shader.new()
+	grass_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque;
+void vertex() {
+	float height_factor = mix(0.78, 1.24, INSTANCE_CUSTOM.b);
+	VERTEX.y *= height_factor;
+	float phase = INSTANCE_CUSTOM.g * 6.28318 + (MODEL_MATRIX[3].x + MODEL_MATRIX[3].z) * 0.37;
+	float breeze = sin(TIME * 1.45 + phase) * 0.105;
+	VERTEX.x += breeze * UV.y;
+	VERTEX.z += cos(TIME * 1.12 + phase * 0.83) * 0.035 * UV.y;
+}
+void fragment() {
+	float center = 0.5 + sin(UV.y * 2.2) * 0.075;
+	float blade_width = mix(0.235, 0.012, UV.y);
+	float edge = 1.0 - smoothstep(blade_width - 0.025, blade_width + 0.025, abs(UV.x - center));
+	ALPHA = edge;
+	ALPHA_SCISSOR_THRESHOLD = 0.38;
+	vec3 base_green = vec3(0.105, 0.205, 0.045);
+	vec3 tip_green = vec3(0.43, 0.49, 0.15);
+	vec3 blade_color = mix(base_green, tip_green, smoothstep(0.0, 0.92, UV.y));
+	float variation = mix(0.78, 1.22, INSTANCE_CUSTOM.r);
+	ALBEDO = blade_color * variation;
+	ROUGHNESS = 1.0;
+}
+"""
+	var grass_material := ShaderMaterial.new()
+	grass_material.shader = grass_shader
+	blade_mesh.surface_set_material(0, grass_material)
+
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_custom_data = true
 	multi.mesh = blade_mesh
-	multi.instance_count = 900
+	var clumps_per_bed := 1200
+	multi.instance_count = clumps_per_bed * 4
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261226
 	var count := 0
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			for i in range(225):
-				var x: float = sx * rng.randf_range(5.7, 19.8)
-				var z: float = sz * rng.randf_range(5.7, 19.8)
-				var transform := Transform3D(Basis().rotated(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * rng.randf_range(0.55, 1.15)), Vector3(x, 0.29, z))
+			for i in range(clumps_per_bed):
+				var x: float = sx * rng.randf_range(5.65, 19.75)
+				var z: float = sz * rng.randf_range(5.65, 19.75)
+				var size := rng.randf_range(0.72, 1.28)
+				var rotation := rng.randf_range(0.0, TAU)
+				var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3(size, size, size))
+				var transform := Transform3D(basis, Vector3(x, 0.29, z))
 				multi.set_instance_transform(count, transform)
+				multi.set_instance_custom_data(count, Color(rng.randf(), rng.randf(), rng.randf(), 1.0))
 				count += 1
 	var grass_instance := MultiMeshInstance3D.new()
-	grass_instance.name = "Pasto_3D_Canteros"
+	grass_instance.name = "Pasto_3D_Canteros_Viento"
 	grass_instance.multimesh = multi
 	add_child(grass_instance)
 
