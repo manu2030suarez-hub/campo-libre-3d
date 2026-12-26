@@ -19,7 +19,7 @@ func _physics_process(delta: float) -> void:
 	if input_dir.length() < 0.05:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-	var speed := run_speed if run_pressed or Input.is_action_pressed("sprint") else walk_speed
+	var speed := run_speed if run_pressed or Input.is_key_pressed(KEY_SHIFT) else walk_speed
 	if direction:
 		velocity.x = direction.x * speed
 		velocity.z = direction.z * speed
