@@ -54,12 +54,46 @@ func _build_world() -> void:
 	ground.add_child(collision)
 	add_child(ground)
 
-	# Plaza inicial: bloques provisionales que luego se sustituyen por los GLB del mapa.
-	for i in range(8):
-		var tree := _make_tree()
-		var angle := TAU * float(i) / 8.0
-		tree.position = Vector3(cos(angle) * 13.0, 0, sin(angle) * 13.0)
-		add_child(tree)
+	# Construcción inicial del mapa usando los modelos originales del proyecto.
+	_spawn_map_assets()
+
+
+func _spawn_map_assets() -> void:
+	var tree_files := [
+		"arbol.glb", "palmera.glb", "pino.glb", "sauce.glb", "abanico.glb"
+	]
+	for i in range(30):
+		var file_name: String = tree_files[i % tree_files.size()]
+		var path := "res://assets/arboles/" + file_name
+		var tree_scene := _load_glb(path)
+		if tree_scene:
+			var tree := tree_scene.instantiate()
+			var angle := TAU * float(i) / 30.0
+			var radius := 17.0 + float(i % 4) * 5.0
+			tree.position = Vector3(cos(angle) * radius, 0, sin(angle) * radius)
+			tree.scale = Vector3.ONE * (0.85 + float(i % 3) * 0.15)
+			add_child(tree)
+
+	for i in range(4):
+		var house_path := "res://assets/casas/casa" + str(i + 1) + ".glb"
+		var house_scene := _load_glb(house_path)
+		if house_scene:
+			var house := house_scene.instantiate()
+			var angle := TAU * float(i) / 4.0 + 0.45
+			house.position = Vector3(cos(angle) * 34.0, 0, sin(angle) * 34.0)
+			house.rotation.y = -angle + PI
+			house.scale = Vector3.ONE
+			add_child(house)
+
+func _load_glb(path: String) -> PackedScene:
+	if not ResourceLoader.exists(path):
+		push_warning("No se encontró el modelo: " + path)
+		return null
+	var resource = load(path)
+	if resource is PackedScene:
+		return resource
+	push_warning("No se pudo importar como escena: " + path)
+	return null
 
 func _make_tree() -> Node3D:
 	var root := Node3D.new()
@@ -214,4 +248,4 @@ func _process(_delta: float) -> void:
 	if player:
 		player.mobile_direction = joystick
 		if status_label:
-			status_label.text = "CAMPO LIBRE 3D · GODOT 4"
+			status_label.text = "CAMPO LIBRE 3D · MAPA DE PRUEBA"
