@@ -4,7 +4,7 @@ on:
   workflow_run:
     workflows: ["Godot project validation"]
     types: [completed]
-    branches: [main]
+    branches: [main, android-visual-test]
   workflow_dispatch:
 
 jobs:
