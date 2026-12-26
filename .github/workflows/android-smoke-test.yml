@@ -4,27 +4,28 @@ on:
   workflow_run:
     workflows: ["Godot project validation"]
     types: [completed]
-    branches: [main]
+    branches: [main, android-visual-test]
+  workflow_dispatch:
 
 jobs:
   android-smoke:
-    name: Install and launch on Android emulator
-    if: github.event.workflow_run.conclusion == 'success'
+    name: Install, launch, and capture Android app
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Java and Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: platform-tools emulator
 
-      - name: Install Android export packages
+      - name: Install Android emulator image and export packages
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313" "cmake;3.10.2.4988404"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313" "cmake;3.10.2.4988404" "system-images;android-30;google_apis;x86_64"
 
       - name: Configure Godot Android SDK and Java paths
         run: |
@@ -67,37 +68,66 @@ jobs:
           use_preset_export_path: true
           verbose: true
 
-      - name: Verify diagnostic APK exists
+      - name: Create Android virtual device
         run: |
-          test -s "build/Android Emulator/CampoLibre3D-Emulator.apk"
-          ls -lh "build/Android Emulator/CampoLibre3D-Emulator.apk"
+          echo no | avdmanager create avd --force -n campo-libre-ci -k "system-images;android-30;google_apis;x86_64" --device "pixel_2"
+          emulator -list-avds
 
-      - name: Boot emulator, install app, and capture startup
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
-        with:
-          api-level: 30
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
-          emulator-boot-timeout: 1200
-          disable-animations: true
-          script: |
-            set -euxo pipefail
-            adb install -r "build/Android Emulator/CampoLibre3D-Emulator.apk"
-            adb shell monkey -p com.manusuarez.campolibre3d 1
-            sleep 35
-            adb shell pidof com.manusuarez.campolibre3d > build/app-pid.txt
-            adb shell dumpsys activity activities > build/activity.txt
-            adb logcat -d -v time > build/logcat.txt
-            adb shell screencap -p /sdcard/campo-libre-smoke.png
-            adb pull /sdcard/campo-libre-smoke.png build/screenshot.png
-            if grep -Ei 'FATAL EXCEPTION|SCRIPT ERROR:|Parse Error:|Failed to load script' build/logcat.txt; then
-              echo "Startup log contains a fatal Android or Godot script error."
+      - name: Boot emulator, install app, and capture diagnostics
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          APK="build/Android Emulator/CampoLibre3D-Emulator.apk"
+          test -s "$APK"
+          adb start-server
+          emulator -avd campo-libre-ci \
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data \
+            -memory 2048 -cores 2 -no-metrics > build/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          echo "$EMULATOR_PID" > build/emulator-pid.txt
+
+          READY=0
+          for i in $(seq 1 600); do
+            STATE=$(adb -s emulator-5554 get-state 2>/dev/null || true)
+            if [ "$STATE" = "device" ]; then
+              BOOT=$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [ "$BOOT" = "1" ]; then READY=1; break; fi
+            fi
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Android emulator process exited unexpectedly."
+              tail -200 build/emulator.log || true
               exit 1
             fi
+            sleep 2
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "Android emulator did not finish booting."
+            adb devices -l || true
+            tail -200 build/emulator.log || true
+            exit 1
+          fi
+
+          adb install -r "$APK"
+          adb logcat -c
+          adb shell monkey -p com.manusuarez.campolibre3d 1
+          sleep 45
+
+          adb shell pidof com.manusuarez.campolibre3d > build/app-pid.txt || true
+          adb shell dumpsys activity activities > build/activity.txt || true
+          adb logcat -d -v time > build/logcat.txt || true
+          adb shell screencap -p /sdcard/campo-libre-smoke.png
+          adb pull /sdcard/campo-libre-smoke.png build/screenshot.png
+
+          if [ ! -s build/app-pid.txt ]; then
+            echo "The app process was not found after launch."
+            exit 1
+          fi
+          if grep -Ei 'FATAL EXCEPTION|SCRIPT ERROR:|Parse Error:|Failed to load script' build/logcat.txt; then
+            echo "Startup log contains a fatal Android or Godot script error."
+            exit 1
+          fi
 
       - name: Upload emulator diagnostics
         if: always()
@@ -109,5 +139,7 @@ jobs:
             build/logcat.txt
             build/activity.txt
             build/app-pid.txt
+            build/emulator.log
+            build/emulator-pid.txt
           if-no-files-found: warn
           retention-days: 14
