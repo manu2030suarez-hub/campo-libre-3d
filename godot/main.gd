@@ -18,6 +18,8 @@ var joystick_pad: Control
 var action_buttons: Dictionary = {}
 var active_touch_actions: Dictionary = {}
 var joystick_touch_id := -1
+var run_button_held := false
+var joystick_auto_run := false
 var last_look := Vector2.ZERO
 var status_label: Label
 var ammo := 30
@@ -800,7 +802,8 @@ func _input(event: InputEvent) -> void:
 				active_touch_actions[touch_id] = action
 				match action:
 					"run":
-						player.run_pressed = true
+						run_button_held = true
+						_update_run_state()
 					"jump":
 						player.jump_requested = true
 					"crouch":
@@ -830,6 +833,7 @@ func _input(event: InputEvent) -> void:
 				joystick_touch_id = touch_id
 				var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 				joystick = _joystick_vector(local_point)
+				_update_joystick_auto_run()
 				joystick_pad.queue_redraw()
 				return
 			var viewport_size := get_viewport().get_visible_rect().size
@@ -842,14 +846,16 @@ func _input(event: InputEvent) -> void:
 				var action: String = active_touch_actions[released_id]
 				active_touch_actions.erase(released_id)
 				if action == "run":
-					var another_run_touch := false
+					run_button_held = false
 					for held_action in active_touch_actions.values():
 						if held_action == "run":
-							another_run_touch = true
-					player.run_pressed = another_run_touch
+							run_button_held = true
+					_update_run_state()
 			if released_id == joystick_touch_id:
 				joystick_touch_id = -1
 				joystick = Vector2.ZERO
+				joystick_auto_run = false
+				_update_run_state()
 				if joystick_pad:
 					joystick_pad.queue_redraw()
 			if released_id == touch_look_id:
@@ -858,12 +864,26 @@ func _input(event: InputEvent) -> void:
 		if event.index == joystick_touch_id and joystick_pad:
 			var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 			joystick = _joystick_vector(local_point)
+			_update_joystick_auto_run()
 			joystick_pad.queue_redraw()
 		elif event.index == touch_look_id:
 			var look_delta: Vector2 = event.position - last_look
 			last_look = event.position
 			camera_pivot.rotation.y -= look_delta.x * 0.006
 			camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - look_delta.y * 0.004, -0.65, 0.35)
+
+func _update_joystick_auto_run() -> void:
+	# Carrera automática al empujar el joystick casi hasta el borde superior.
+	# La histéresis evita que el sprint parpadee por pequeñas variaciones del dedo.
+	if joystick.y <= -0.84:
+		joystick_auto_run = true
+	elif joystick.y >= -0.68:
+		joystick_auto_run = false
+	_update_run_state()
+
+func _update_run_state() -> void:
+	if player:
+		player.run_pressed = run_button_held or joystick_auto_run
 
 func _shoot() -> void:
 	if shot_cooldown > 0.0 or ammo <= 0 or not camera_pivot:
