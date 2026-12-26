@@ -559,6 +559,7 @@ func _build_player() -> void:
 	camera_spring_arm.margin = 0.12
 	camera_spring_arm.collision_mask = 1
 	camera_spring_arm.rotation_degrees.x = 4.5
+	player.camera_pivot = camera_pivot
 	camera_pivot.add_child(camera_spring_arm)
 
 	game_camera = Camera3D.new()
