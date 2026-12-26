@@ -1,19 +1,22 @@
 name: Android APK build
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_run:
+    workflows: ["Godot project validation"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
 jobs:
   android:
     name: Export Android APK
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout validated commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Java and Android SDK
         uses: android-actions/setup-android@v3
