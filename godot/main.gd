@@ -115,6 +115,15 @@ void sky() {
 	var collision := CollisionShape3D.new()
 	collision.shape = ground_mesh.create_trimesh_shape()
 	ground.add_child(collision)
+	# Colisión base plana de respaldo: evita que el jugador quede en el aire
+	# si el trimesh del terreno deformado no detecta correctamente el piso.
+	var floor_collision := CollisionShape3D.new()
+	floor_collision.name = "Colision_Suelo_Base"
+	var floor_shape := BoxShape3D.new()
+	floor_shape.size = Vector3(260.0, 1.0, 260.0)
+	floor_collision.shape = floor_shape
+	floor_collision.position.y = -0.5
+	ground.add_child(floor_collision)
 	add_child(ground)
 
 	# Construcción inicial del mapa usando los modelos originales del proyecto.
