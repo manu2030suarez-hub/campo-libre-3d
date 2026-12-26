@@ -485,14 +485,15 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		# Seguimiento independiente del dedo que mantiene CORRER: permite
 		# sostener el joystick con otro dedo y saltar sin perder la carrera.
-		if run_button_control and run_button_control.get_global_rect().has_point(event.position):
-			if event.pressed:
+		if event.pressed:
+			if run_button_control and run_button_control.get_global_rect().has_point(event.position):
 				if not run_touch_ids.has(event.index):
 					run_touch_ids.append(event.index)
 				player.run_pressed = true
-		elif not event.pressed and run_touch_ids.has(event.index):
-			run_touch_ids.erase(event.index)
-			player.run_pressed = run_touch_ids.size() > 0
+		else:
+			if run_touch_ids.has(event.index):
+				run_touch_ids.erase(event.index)
+				player.run_pressed = run_touch_ids.size() > 0
 		var viewport_size := get_viewport().get_visible_rect().size
 		# Reserve the lower-right strip for action buttons; only the free screen area rotates the camera.
 		if event.pressed and event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
