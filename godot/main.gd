@@ -107,12 +107,60 @@ void sky() {
 	ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ground_arrays)
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = ground_mesh
-	var grass := StandardMaterial3D.new()
-	grass.albedo_color = Color(0.22, 0.36, 0.16)
-	grass.roughness = 1.0
-	# La malla procedural debe verse desde ambos sentidos por la orientación de sus triángulos.
-	grass.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh.material_override = grass
+	var ground_shader := Shader.new()
+	ground_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+varying vec3 ground_pos;
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+float noise21(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float patches(vec2 p) {
+	return sin(p.x * 0.045 + sin(p.y * 0.031) * 2.0)
+		+ sin(p.y * 0.052 + sin(p.x * 0.027) * 2.0);
+}
+void vertex() {
+	ground_pos = VERTEX.xz;
+}
+void fragment() {
+	vec2 p = ground_pos;
+	float broad = patches(p);
+	float fine = noise21(p * 0.42) * 0.55 + noise21(p * 1.7) * 0.30 + noise21(p * 6.0) * 0.15;
+	float grain = (fine - 0.5) * 0.9;
+	float gold_mix = smoothstep(-0.3, 0.7, broad + grain);
+	float path = 1.0 - smoothstep(1.2, 3.4, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0) + grain * 2.0);
+	float bare = smoothstep(1.0, 1.7, patches(p * 2.3 + vec2(40.0, -17.0)) + grain);
+	vec3 green_a = vec3(0.30, 0.33, 0.16);
+	vec3 green_b = vec3(0.48, 0.49, 0.28);
+	vec3 gold_a = vec3(0.49, 0.40, 0.16);
+	vec3 gold_b = vec3(0.66, 0.57, 0.27);
+	vec3 dirt_a = vec3(0.40, 0.33, 0.23);
+	vec3 dirt_b = vec3(0.55, 0.46, 0.34);
+	vec3 green = mix(green_a, green_b, fine);
+	vec3 gold = mix(gold_a, gold_b, fine);
+	vec3 dirt = mix(dirt_a, dirt_b, fine);
+	vec3 color = mix(green, gold, gold_mix);
+	color = mix(color, dirt, max(path, bare));
+	float blade_streaks = noise21(p * vec2(1.8, 12.0));
+	color *= 0.88 + blade_streaks * 0.20;
+	float pebble = smoothstep(0.76, 0.88, noise21(p * 3.7));
+	color = mix(color, color * vec3(0.62, 0.59, 0.48), pebble * 0.22);
+	ALBEDO = color;
+	ROUGHNESS = 1.0;
+}
+"""
+	var ground_material := ShaderMaterial.new()
+	ground_material.shader = ground_shader
+	mesh.material_override = ground_material
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
 	collision.shape = ground_mesh.create_trimesh_shape()
@@ -633,7 +681,7 @@ void fragment() {
 	field_multi.use_colors = true
 	field_multi.use_custom_data = true
 	field_multi.mesh = blade_mesh
-	field_multi.instance_count = 4500
+	field_multi.instance_count = 5200
 	var field_count := 0
 	var cell := 0.85
 	var half := 54
@@ -642,7 +690,7 @@ void fragment() {
 			var x := (float(i) + _grass_hash(float(i), float(k), 1.0)) * cell
 			var z := (float(k) + _grass_hash(float(i), float(k), 2.0)) * cell
 			var far := Vector2(x, z).length() / (float(half) * cell)
-			if far > 1.0 or _grass_hash(float(i), float(k), 3.0) < 0.62:
+			if far > 1.0 or _grass_hash(float(i), float(k), 3.0) < 0.60:
 				continue
 			if (absf(x) < 34.0 and absf(z) < 34.0) or (absf(x) < 42.0 and z >= 34.0 and z < 104.0):
 				continue
@@ -653,8 +701,6 @@ void fragment() {
 			var dirt_patch := _grass_smooth(_grass_patch(x * 2.3 + 40.0, z * 2.3 - 17.0), 1.0, 1.7)
 			if maxf(dirt_path, dirt_patch) > 0.25:
 				continue
-			if field_count >= 4500:
-				break
 			var fade := _grass_smooth(far, 0.7, 1.0)
 			var size := (0.45 + _grass_hash(float(i), float(k), 4.0) * 0.8) * (1.0 - fade)
 			var rotation := _grass_hash(float(i), float(k), 5.0) * TAU
@@ -667,7 +713,7 @@ void fragment() {
 			field_count += 1
 	field_multi.visible_instance_count = field_count
 	var field_instance := MultiMeshInstance3D.new()
-	field_instance.name = "Pasto_Texturizado_Campo_4500"
+	field_instance.name = "Pasto_Texturizado_Campo_5200"
 	field_instance.multimesh = field_multi
 	add_child(field_instance)
 
