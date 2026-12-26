@@ -18,6 +18,7 @@ var gravity := 12.0
 var animation_player: AnimationPlayer
 var current_animation := ""
 var visual_root: Node3D
+var camera_pivot: Node3D
 
 func _ready() -> void:
 	# The GLB visual is attached immediately after this CharacterBody enters
