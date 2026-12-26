@@ -395,7 +395,7 @@ func _spawn_plaza() -> void:
 	for i in range(facades.size()):
 		var f: Dictionary = facades[i]
 		_plaza_box("Comercio_%02d" % i, f["s"], f["p"], f["c"], true)
-		var long_front := f["s"].x > f["s"].z
+		var long_front: bool = f["s"].x > f["s"].z
 		var front: Vector3 = f["p"] + Vector3(0, 0, f["s"].z * 0.5 + 0.06) if long_front else f["p"] + Vector3(f["s"].x * 0.5 + 0.06, 0, 0)
 		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if long_front else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.13, 0.22, 0.27))
 		# Dos paños de vidrio por fachada, con reflejo suave y marcos implícitos en el revoque.
