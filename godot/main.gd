@@ -85,6 +85,17 @@ func _spawn_map_assets() -> void:
 			house.scale = Vector3.ONE
 			add_child(house)
 
+	for i in range(4):
+		var wall_path := "res://assets/gloo/gloo_wall.glb" if i % 2 == 0 else "res://assets/gloo/cobra_gloo_wall.glb"
+		var wall_scene := _load_glb(wall_path)
+		if wall_scene:
+			var wall := wall_scene.instantiate()
+			var angle := TAU * float(i) / 4.0 + 0.7
+			wall.position = Vector3(cos(angle) * 11.0, 0, sin(angle) * 11.0)
+			wall.rotation.y = -angle
+			wall.scale = Vector3.ONE
+			add_child(wall)
+
 func _load_glb(path: String) -> PackedScene:
 	if not ResourceLoader.exists(path):
 		push_warning("No se encontró el modelo: " + path)
