@@ -202,25 +202,30 @@ func _spawn_river() -> void:
 	var water_shader := Shader.new()
 	water_shader.code = """
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque;
+render_mode cull_disabled, blend_mix, depth_draw_opaque;
 void vertex() {
-	float wave_a = sin(VERTEX.x * 0.19 + VERTEX.z * 0.13 + TIME * 1.3);
-	float wave_b = sin(VERTEX.z * 0.33 - TIME * 1.8);
-	VERTEX.y += wave_a * 0.025 + wave_b * 0.018;
+	float a = sin(VERTEX.x * 1.36 + VERTEX.z * 1.02 + TIME * 1.6) * 0.035;
+	float b = sin(VERTEX.x * -1.45 + VERTEX.z * 2.52 + TIME * 2.2) * 0.025;
+	float c = sin(VERTEX.x * 0.14 - VERTEX.z * 0.68 + TIME * 1.1) * 0.030;
+	float d = sin(VERTEX.x * 5.1 - VERTEX.z * 1.5 + TIME * 3.1) * 0.012;
+	VERTEX.y += a + b + c + d;
 }
 void fragment() {
 	float edge = abs(UV.x - 0.5) * 2.0;
 	float wave_a = sin(UV.y * 19.0 + TIME * 1.7 + UV.x * 4.0);
 	float wave_b = sin(UV.y * 37.0 - TIME * 1.2 + UV.x * 8.0);
 	float glint = smoothstep(0.72, 0.98, wave_a * 0.5 + wave_b * 0.25 + 0.35);
-	vec3 deep = vec3(0.035, 0.20, 0.27);
-	vec3 shallow = vec3(0.25, 0.43, 0.36);
+	vec3 deep = vec3(0.18, 0.20, 0.11);
+	vec3 shallow = vec3(0.45, 0.40, 0.22);
 	vec3 water_color = mix(deep, shallow, smoothstep(0.48, 0.96, edge));
-	water_color = mix(water_color, vec3(0.72, 0.82, 0.79), glint * 0.22);
-	float foam = smoothstep(0.91, 1.0, edge) * (0.45 + 0.35 * sin(UV.y * 31.0 + TIME * 1.6));
-	ALBEDO = mix(water_color, vec3(0.88, 0.92, 0.87), clamp(foam, 0.0, 0.65));
+	float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(normalize(NORMAL), normalize(VIEW)), 0.0), 4.0);
+	water_color = mix(water_color, vec3(0.68, 0.80, 0.90), fresnel * 0.45);
+	water_color = mix(water_color, vec3(0.94, 0.97, 0.95), glint * 0.18);
+	float foam = smoothstep(0.84, 1.0, edge) * (0.35 + 0.35 * sin(UV.y * 31.0 + TIME * 1.6 + wave_a));
+	ALBEDO = mix(water_color, vec3(0.95, 0.97, 0.96), clamp(foam, 0.0, 0.65));
+	ALPHA = clamp(mix(0.42, 0.94, 1.0 - edge * 0.55) + fresnel * 0.18 + foam, 0.35, 1.0);
 	ROUGHNESS = 0.18;
-	METALLIC = 0.08;
+	METALLIC = 0.04;
 }
 """
 	var water_material := ShaderMaterial.new()
