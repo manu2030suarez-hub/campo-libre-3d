@@ -34,6 +34,11 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      - name: Prepare Godot import directories
+        run: |
+          mkdir -p .godot/imported .godot/editor
+          chmod -R u+rwX .godot
+
       - name: Export game for Android
         id: export
         uses: firebelley/godot-export@v8.0.0
