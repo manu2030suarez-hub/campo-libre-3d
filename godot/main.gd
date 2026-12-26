@@ -161,6 +161,8 @@ void fragment() {
 	float macro = fbm(p * 0.055);
 	float detail = fbm(p * 1.25);
 	float micro = noise21(p * 7.0);
+	float fine_grain = fbm(p * 11.0 + vec2(13.0, 27.0));
+	float compact_grit = noise21(p * 23.0 + vec2(5.0, 17.0));
 	float dry_mask = smoothstep(0.39, 0.68, macro + patches(p) * 0.11);
 	float stone_mask = smoothstep(0.70, 0.86, fbm(p * 0.19 + vec2(31.0, 9.0)));
 	float path_mask = 1.0 - smoothstep(1.1, 3.6, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0));
@@ -274,7 +276,19 @@ func _plaza_box(label: String, size: Vector3, at: Vector3, color: Color, solid: 
 	mesh_instance.mesh = box_mesh
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
-	material.roughness = 0.94
+	material.roughness = 0.92
+	material.metallic = 0.0
+	# Revoque/piedra clara mate para edificios; vidrio separado en paños de ventana.
+	if label.begins_with("Comercio") or label.begins_with("Iglesia"):
+		material.roughness = 0.90
+		material.clearcoat_enabled = true
+		material.clearcoat = 0.06
+	elif label.begins_with("Ventana") or label.begins_with("Frente_Comercio"):
+		material.albedo_color = color
+		material.roughness = 0.24
+		material.metallic = 0.10
+		material.clearcoat_enabled = true
+		material.clearcoat = 0.32
 	mesh_instance.material_override = material
 	mesh_instance.position = Vector3.ZERO
 	parent.add_child(mesh_instance)
@@ -381,8 +395,15 @@ func _spawn_plaza() -> void:
 	for i in range(facades.size()):
 		var f: Dictionary = facades[i]
 		_plaza_box("Comercio_%02d" % i, f["s"], f["p"], f["c"], true)
-		var front: Vector3 = f["p"] + Vector3(0, 0, 4.56) if f["s"].x > f["s"].z else f["p"] + Vector3(4.56, 0, 0)
-		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if f["s"].x > f["s"].z else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.20, 0.28, 0.32))
+		var long_front := f["s"].x > f["s"].z
+		var front: Vector3 = f["p"] + Vector3(0, 0, f["s"].z * 0.5 + 0.06) if long_front else f["p"] + Vector3(f["s"].x * 0.5 + 0.06, 0, 0)
+		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if long_front else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.13, 0.22, 0.27))
+		# Dos paños de vidrio por fachada, con reflejo suave y marcos implícitos en el revoque.
+		for window_side in [-1.0, 1.0]:
+			if long_front:
+				_plaza_box("Ventana_Comercio_%02d" % i, Vector3(1.65, 1.35, 0.075), front + Vector3(window_side * minf(f["s"].x * 0.27, 4.0), 0.10, 0.08), Color(0.20, 0.31, 0.36))
+			else:
+				_plaza_box("Ventana_Comercio_%02d" % i, Vector3(0.075, 1.35, 1.65), front + Vector3(0.08, 0.10, window_side * minf(f["s"].z * 0.27, 4.0)), Color(0.20, 0.31, 0.36))
 	# Dos kioscos, parada techada y bancos.
 	_plaza_box("Kiosco_Oeste", Vector3(2.2, 2.4, 3.2), Vector3(-21.7, y + 1.2, 10.6), Color(0.27, 0.29, 0.30), true)
 	_plaza_box("Kiosco_Este", Vector3(2.4, 2.4, 3.2), Vector3(21.8, y + 1.2, -10.6), Color(0.13, 0.30, 0.58), true)
@@ -757,16 +778,16 @@ func _build_player() -> void:
 	# Cámara tercera persona cercana: hombro derecho y avatar algo a la izquierda del centro.
 	camera_pivot = Node3D.new()
 	camera_pivot.name = "CameraPivot"
-	camera_pivot.position = Vector3(0.0, 1.38, 0.0)
+	camera_pivot.position = Vector3(0.0, 1.32, 0.0)
 	player.add_child(camera_pivot)
 
 	camera_spring_arm = SpringArm3D.new()
 	camera_spring_arm.name = "CameraSpringArm"
-	camera_spring_arm.position = Vector3(0.62, 0.08, 0.0)
+	camera_spring_arm.position = Vector3(0.68, 0.06, 0.0)
 	camera_spring_arm.spring_length = 3.35
 	camera_spring_arm.margin = 0.12
 	camera_spring_arm.collision_mask = 1
-	camera_spring_arm.rotation_degrees.x = 4.5
+	camera_spring_arm.rotation_degrees.x = 3.6
 	player.camera_pivot = camera_pivot
 	camera_pivot.add_child(camera_spring_arm)
 
@@ -774,8 +795,8 @@ func _build_player() -> void:
 	game_camera.name = "ThirdPersonCamera"
 	game_camera.position = Vector3.ZERO
 	game_camera.fov = 55.0
-	game_camera.h_offset = 0.24
-	game_camera.v_offset = -0.08
+	game_camera.h_offset = 0.28
+	game_camera.v_offset = -0.10
 	game_camera.current = true
 	camera_spring_arm.add_child(game_camera)
 
