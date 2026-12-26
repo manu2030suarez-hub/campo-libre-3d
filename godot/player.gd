@@ -15,6 +15,7 @@ var aim_pressed := false
 var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 var animation_player: AnimationPlayer
 var current_animation := ""
+var visual_root: Node3D
 
 func _ready() -> void:
 	# The GLB visual is attached immediately after this CharacterBody enters
@@ -125,6 +126,9 @@ func _physics_process(delta: float) -> void:
 	var moving := input_dir.length() > 0.08
 	var moving_backwards := input_dir.y > 0.15
 	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	if moving and visual_root:
+		var local_direction: Vector3 = global_transform.basis.inverse() * direction
+		visual_root.rotation.y = atan2(-local_direction.x, -local_direction.z)
 	var speed := walk_speed
 	if prone_pressed:
 		speed = crawl_speed
