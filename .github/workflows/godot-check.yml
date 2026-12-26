@@ -16,9 +16,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Import project resources
-        run: godot --headless --editor --path . --quit
+      - name: Import project resources and reject script errors
+        shell: bash
+        run: |
+          set -e
+          godot --headless --editor --path . --quit > godot-import.log 2>&1 || true
+          cat godot-import.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script' godot-import.log; then
+            echo "Godot import reported script errors."
+            exit 1
+          fi
 
-      - name: Run project headlessly
-        run: godot --headless --path . --quit-after 120
-
+      - name: Run project and reject script errors
+        shell: bash
+        run: |
+          set -e
+          godot --headless --path . --quit-after 120 > godot-run.log 2>&1 || true
+          cat godot-run.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script' godot-run.log; then
+            echo "Godot runtime reported script errors."
+            exit 1
+          fi
