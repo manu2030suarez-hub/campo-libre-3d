@@ -82,13 +82,13 @@ func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) -> 
 	elif prone_pressed:
 		if aim_pressed:
 			if moving:
-				_play(["crawl_gun_backward"] if moving_backwards else ["crawl_gun_forward"], true, 0.9)
+				_play(["crawl_gun_backward", "crawl_backward_gun", "arrastrar_con_arma"], true, 0.9)
 			else:
-				_play(["crawl_gun_forward"], true, 0.0)
+				_play(["crawl_gun_forward", "crawl_forward_gun", "arrastrar_con_arma", "arrastrar"], true, 0.0)
 		elif moving:
-			_play(["crawl_backward"] if moving_backwards else ["crawl_forward"], true, 0.85)
+			_play(["crawl_backward", "arrastrar_atras"] if moving_backwards else ["crawl_forward", "arrastrar", "crawl"], true, 0.85)
 		else:
-			_play(["crawl_forward"], true, 0.0)
+			_play(["crawl_forward", "arrastrar", "crawl", "prone_idle"], true, 0.0)
 	elif crouch_pressed:
 		if aim_pressed:
 			if moving and moving_backwards:
