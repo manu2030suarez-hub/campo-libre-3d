@@ -535,7 +535,7 @@ func _input(event: InputEvent) -> void:
 				touch_look_id = -1
 	elif event is InputEventScreenDrag:
 		if event.index == joystick_touch_id and joystick_pad:
-			var local_point := joystick_pad.get_global_transform().affine_inverse() * event.position
+			var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 			joystick = _joystick_vector(local_point)
 		elif event.index == touch_look_id:
 			var look_delta: Vector2 = event.position - last_look
