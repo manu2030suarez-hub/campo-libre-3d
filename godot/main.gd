@@ -22,8 +22,7 @@ var run_button_held := false
 var joystick_auto_run := false
 var last_look := Vector2.ZERO
 var status_label: Label
-var ammo := 30
-var shot_cooldown := 0.0
+var weapons: Node3D
 
 func _ready() -> void:
 	_build_world()
@@ -118,88 +117,43 @@ void sky() {
 	mesh.mesh = ground_mesh
 	var ground_shader := Shader.new()
 	ground_shader.code = """
-	shader_type spatial;
-render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
-uniform sampler2D grass_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D dry_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D rock_ground_tex : source_color, filter_linear_mipmap, repeat_enable;
-varying vec3 world_pos;
-varying vec3 world_n;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-float noise21(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float fbm(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	for (int i = 0; i < 4; i++) {
-		v += noise21(p) * a;
-		p *= 2.03;
-		a *= 0.5;
-	}
-	return v;
-}
-float patches(vec2 p) {
-	return sin(p.x * 0.045 + sin(p.y * 0.031) * 2.0)
-		+ sin(p.y * 0.052 + sin(p.x * 0.027) * 2.0);
-}
+shader_type spatial;
+render_mode cull_disabled, diffuse_lambert, specular_disabled;
+uniform sampler2D dirt_mask : filter_linear_mipmap, repeat_disable;
+uniform sampler2D detail_tex : filter_linear_mipmap, repeat_enable;
+uniform vec3 grass_dark : source_color = vec3(0.34, 0.37, 0.23);
+uniform vec3 grass_light : source_color = vec3(0.48, 0.50, 0.32);
+uniform vec3 soil_dark : source_color = vec3(0.39, 0.35, 0.25);
+uniform vec3 soil_light : source_color = vec3(0.56, 0.51, 0.37);
+varying vec2 p;
 void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	world_n = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
 void fragment() {
-	vec2 p = world_pos.xz;
-	float macro = fbm(p * 0.055);
-	float detail = fbm(p * 1.25);
-	float micro = noise21(p * 7.0);
-	float fine_grain = fbm(p * 11.0 + vec2(13.0, 27.0));
-	float compact_grit = noise21(p * 23.0 + vec2(5.0, 17.0));
-	float dry_mask = smoothstep(0.39, 0.68, macro + patches(p) * 0.11);
-	float stone_mask = smoothstep(0.70, 0.86, fbm(p * 0.19 + vec2(31.0, 9.0)));
-	float path_mask = 1.0 - smoothstep(1.1, 3.6, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0));
-
-	// Texturas tileables con coordenadas del mundo: no dependen de UV estiradas.
-	vec2 ground_uv = p * 0.075;
-	vec3 grass_texel = texture(grass_ground_tex, ground_uv).rgb;
-	vec3 dry_texel = texture(dry_ground_tex, ground_uv).rgb;
-	vec3 rock_texel = texture(rock_ground_tex, ground_uv).rgb;
-	vec3 green = grass_texel * mix(0.82, 1.16, detail);
-	vec3 dry = dry_texel * mix(0.84, 1.13, detail);
-	vec3 rock = rock_texel * mix(0.88, 1.12, detail);
-
-	vec3 color = mix(green, dry, dry_mask);
-	color = mix(color, rock, max(stone_mask, path_mask * 0.92));
-	float grain = 0.86 + micro * 0.10 + fine_grain * 0.075 + compact_grit * 0.045;
-	color *= grain;
-	ALBEDO = color;
-
-	// Rugosidad mate: césped, tierra seca y piedra compacta.
-	ROUGHNESS = mix(0.82, 0.92, dry_mask);
-	ROUGHNESS = mix(ROUGHNESS, 0.87, max(stone_mask, path_mask));
-	METALLIC = 0.0;
-
-	// Micro-relieve procedural económico para GL Compatibility.
-	float h = fbm(p * 2.4) * 0.025 + noise21(p * 9.0) * 0.006;
-	float hx = dFdx(h);
-	float hy = dFdy(h);
-	NORMAL = normalize(NORMAL + vec3(-hx * 0.35, -hy * 0.35, 0.0));
+	float broad = texture(detail_tex, p * 0.021).r;
+	float mid = texture(detail_tex, p * 0.17).r;
+	float fine = texture(detail_tex, p * 0.93).r;
+	float dirt = texture(dirt_mask, p / 600.0 + 0.5).r;
+	dirt = smoothstep(0.2, 0.8, dirt + (mid - 0.5) * 0.7);
+	vec3 grass = mix(grass_dark, grass_light, smoothstep(0.3, 0.7, broad * 0.5 + mid * 0.5));
+	vec3 soil = mix(soil_dark, soil_light, mid);
+	ALBEDO = mix(grass, soil, dirt) * (0.68 + fine * 0.64);
+	ROUGHNESS = 1.0;
 }
-
 """
+	var detail_noise := FastNoiseLite.new()
+	detail_noise.seed = 7
+	detail_noise.frequency = 0.045
+	detail_noise.fractal_octaves = 4
+	var detail_texture := NoiseTexture2D.new()
+	detail_texture.width = 256
+	detail_texture.height = 256
+	detail_texture.seamless = true
+	detail_texture.noise = detail_noise
 	var ground_material := ShaderMaterial.new()
 	ground_material.shader = ground_shader
-	ground_material.set_shader_parameter("grass_ground_tex", load("res://assets/textures/ground_grass_tile.svg"))
-	ground_material.set_shader_parameter("dry_ground_tex", load("res://assets/textures/ground_dry_tile.svg"))
-	ground_material.set_shader_parameter("rock_ground_tex", load("res://assets/textures/ground_rock_tile.svg"))
+	ground_material.set_shader_parameter("dirt_mask", preload("res://godot/grass_field.gd").make_dirt_mask())
+	ground_material.set_shader_parameter("detail_tex", detail_texture)
 	mesh.material_override = ground_material
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
@@ -218,271 +172,13 @@ void fragment() {
 
 	# Construcción inicial del mapa usando los modelos originales del proyecto.
 	_spawn_map_assets()
-	_spawn_clouds()
 
 
-
-func _spawn_clouds() -> void:
-	# Port del sistema original: nubes 3D suaves + capa de nubes procedural animada en el cielo.
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261225
-	var cloud_mat := StandardMaterial3D.new()
-	cloud_mat.albedo_color = Color(0.97, 0.985, 1.0)
-	cloud_mat.roughness = 1.0
-	for i in range(18):
-		var cloud := Node3D.new()
-		cloud.name = "Nube_%02d" % i
-		var puff_count := rng.randi_range(4, 8)
-		for j in range(puff_count):
-			var puff := MeshInstance3D.new()
-			var sphere := SphereMesh.new()
-			var radius := rng.randf_range(5.0, 10.0)
-			sphere.radius = radius
-			sphere.height = radius * 1.75
-			sphere.radial_segments = 20
-			sphere.rings = 12
-			puff.mesh = sphere
-			puff.material_override = cloud_mat
-			puff.position = Vector3(float(j - puff_count / 2) * rng.randf_range(3.0, 5.0), rng.randf_range(-1.0, 1.8), rng.randf_range(-3.0, 3.0))
-			puff.scale.y = rng.randf_range(0.42, 0.62)
-			cloud.add_child(puff)
-		cloud.position = Vector3(rng.randf_range(-250.0, 250.0), rng.randf_range(85.0, 150.0), rng.randf_range(-250.0, 250.0))
-		cloud.set_meta("cloud_speed", rng.randf_range(1.5, 4.0))
-		add_child(cloud)
 
 func _spawn_map_assets() -> void:
-	_spawn_plaza()
 	_spawn_plaza_trees()
 	_spawn_river()
 	_spawn_field_grass()
-
-func _plaza_box(label: String, size: Vector3, at: Vector3, color: Color, solid: bool = false) -> Node3D:
-	var parent: Node3D
-	if solid:
-		var body := StaticBody3D.new()
-		body.name = label
-		var collision := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = size
-		collision.shape = shape
-		body.add_child(collision)
-		parent = body
-	else:
-		parent = Node3D.new()
-		parent.name = label
-	var mesh_instance := MeshInstance3D.new()
-	var box_mesh := BoxMesh.new()
-	box_mesh.size = size
-	mesh_instance.mesh = box_mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.92
-	material.metallic = 0.0
-	# Revoque/piedra clara mate para edificios; vidrio separado en paños de ventana.
-	if label.begins_with("Comercio") or label.begins_with("Iglesia"):
-		material.roughness = 0.90
-		material.clearcoat_enabled = true
-		material.clearcoat = 0.06
-	elif label.begins_with("Ventana") or label.begins_with("Frente_Comercio"):
-		material.albedo_color = color
-		material.roughness = 0.24
-		material.metallic = 0.10
-		material.clearcoat_enabled = true
-		material.clearcoat = 0.32
-	mesh_instance.material_override = material
-	mesh_instance.position = Vector3.ZERO
-	parent.add_child(mesh_instance)
-	parent.position = at
-	add_child(parent)
-	return parent
-
-func _spawn_plaza() -> void:
-	# Recreación nativa de Plaza Sandino basada en index.html: plaza central,
-	# canteros, caminos, estatua, iglesia, comercios y mobiliario urbano.
-	var y := 0.08
-	var gravel := Color(0.48, 0.36, 0.25)
-	var concrete := Color(0.62, 0.62, 0.57)
-	var asphalt := Color(0.19, 0.20, 0.19)
-	var red_curb := Color(0.62, 0.12, 0.10)
-	var lawn := gravel # La plaza queda sin matas de pasto.
-	var white := Color(0.88, 0.87, 0.80)
-	# Interior de tierra colorada y anillos de vereda, cordón y calzada.
-	_plaza_box("Plaza_Tierra_Colorada", Vector3(42, 0.12, 42), Vector3(0, y, 0), gravel)
-	for side in [-1.0, 1.0]:
-		_plaza_box("Vereda_Interior", Vector3(46, 0.16, 2), Vector3(0, y + 0.04, side * 22), concrete)
-		_plaza_box("Vereda_Interior", Vector3(2, 0.16, 42), Vector3(side * 22, y + 0.04, 0), concrete)
-		_plaza_box("Cordón_Rojo", Vector3(46.5, 0.18, 0.35), Vector3(0, y + 0.05, side * 23.1), red_curb)
-		_plaza_box("Cordón_Rojo", Vector3(0.35, 0.18, 46), Vector3(side * 23.1, y + 0.05, 0), red_curb)
-		_plaza_box("Calle_Asfalto", Vector3(60, 0.14, 7), Vector3(0, y - 0.02, side * 26.7), asphalt)
-		_plaza_box("Calle_Asfalto", Vector3(7, 0.14, 46), Vector3(side * 26.7, y - 0.02, 0), asphalt)
-		_plaza_box("Vereda_Comercios", Vector3(64.5, 0.16, 2), Vector3(0, y + 0.04, side * 31.2), concrete)
-		_plaza_box("Vereda_Comercios", Vector3(2, 0.16, 60), Vector3(side * 31.2, y + 0.04, 0), concrete)
-	# Cruces peatonales en las cuatro esquinas de acceso.
-	for i in range(-3, 4):
-		var stripe := float(i) * 0.9
-		for side in [-1.0, 1.0]:
-			_plaza_box("Cebra", Vector3(0.56, 0.025, 5.4), Vector3(stripe, y + 0.13, side * 26.3), white)
-			_plaza_box("Cebra", Vector3(5.4, 0.025, 0.56), Vector3(side * 26.3, y + 0.13, stripe), white)
-	# Caminos en cruz y explanada de la estatua.
-	_plaza_box("Camino_Central", Vector3(3.6, 0.07, 42), Vector3(0, y + 0.12, 0), concrete)
-	_plaza_box("Camino_Central", Vector3(42, 0.07, 3.6), Vector3(0, y + 0.12, 0), concrete)
-	_plaza_box("Plazoleta_Central", Vector3(10, 0.08, 10), Vector3(0, y + 0.14, 0), white)
-	_plaza_box("Tapiz_Piedritas", Vector3(6.6, 0.09, 6.6), Vector3(0, y + 0.20, 0), Color(0.55, 0.53, 0.46))
-	# Cuatro canteros de césped con bordes de hormigón.
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			var cx: float = sx * 12.7
-			var cz: float = sz * 12.7
-			_plaza_box("Cantero_Pasto", Vector3(15, 0.13, 15), Vector3(cx, y + 0.12, cz), lawn)
-			_plaza_box("Borde_Cantero_Norte", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz - sz * 7.65), concrete)
-			_plaza_box("Borde_Cantero_Sur", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz + sz * 7.65), concrete)
-			_plaza_box("Borde_Cantero_Lateral", Vector3(0.32, 0.2, 15), Vector3(cx - sx * 7.65, y + 0.20, cz), concrete)
-			_plaza_box("Borde_Cantero_Lateral", Vector3(0.32, 0.2, 15), Vector3(cx + sx * 7.65, y + 0.20, cz), concrete)
-	# Monumento central sobre pedestal.
-	_plaza_box("Base_Estatua", Vector3(3.2, 0.5, 3.2), Vector3(0, y + 0.42, 0), white, true)
-	_plaza_box("Pedestal_Estatua", Vector3(2.7, 3.1, 2.7), Vector3(0, y + 2.20, 0), Color(0.69, 0.68, 0.62), true)
-	_plaza_box("Cornisa_Estatua", Vector3(3.0, 0.3, 3.0), Vector3(0, y + 3.85, 0), white)
-	var statue := Node3D.new()
-	statue.name = "Estatua_Central"
-	var torso := MeshInstance3D.new()
-	var torso_mesh := CapsuleMesh.new()
-	torso_mesh.radius = 0.43
-	torso_mesh.height = 1.55
-	torso.mesh = torso_mesh
-	var bronze := StandardMaterial3D.new()
-	bronze.albedo_color = Color(0.30, 0.33, 0.29)
-	torso.material_override = bronze
-	torso.position = Vector3(0, y + 5.0, 0)
-	statue.add_child(torso)
-	var head := MeshInstance3D.new()
-	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.23
-	head_mesh.height = 0.46
-	head.mesh = head_mesh
-	head.material_override = bronze
-	head.position = Vector3(0, y + 5.95, 0)
-	statue.add_child(head)
-	add_child(statue)
-	# Iglesia al norte: nave, fachada, reloj, columnas y campanario.
-	_plaza_box("Iglesia_Nave", Vector3(16, 10.5, 14), Vector3(0, y + 4.9, -40), Color(0.70, 0.68, 0.60), true)
-	_plaza_box("Iglesia_Fachada", Vector3(11, 11.5, 0.7), Vector3(0, y + 5.4, -32.7), Color(0.78, 0.75, 0.66))
-	_plaza_box("Iglesia_Puerta", Vector3(2.5, 4.4, 0.12), Vector3(0, y + 2.2, -32.25), Color(0.25, 0.18, 0.12))
-	_plaza_box("Iglesia_Campanario", Vector3(4.2, 18, 4.2), Vector3(-7.8, y + 9, -34), Color(0.72, 0.69, 0.61), true)
-	var clock_face := MeshInstance3D.new()
-	var clock_mesh := CylinderMesh.new()
-	clock_mesh.top_radius = 0.98
-	clock_mesh.bottom_radius = 0.98
-	clock_mesh.height = 0.12
-	clock_face.mesh = clock_mesh
-	clock_face.rotation_degrees.x = 90
-	clock_face.position = Vector3(0, y + 7.9, -32.15)
-	var clock_mat := StandardMaterial3D.new()
-	clock_mat.albedo_color = Color(0.90, 0.84, 0.67)
-	clock_face.material_override = clock_mat
-	add_child(clock_face)
-	_plaza_box("Iglesia_Aguja", Vector3(0.12, 6.5, 0.12), Vector3(-7.8, y + 24.2, -34), Color(0.22, 0.22, 0.20))
-	# Comercios y edificios bajos en los cuatro lados, con fachadas variadas.
-	var facades := [
-		{"p": Vector3(-18.5, y + 3.0, -36.5), "s": Vector3(15, 6, 9), "c": Color(0.72, 0.68, 0.55)},
-		{"p": Vector3(19.5, y + 3.0, -36.0), "s": Vector3(13, 6, 9), "c": Color(0.57, 0.66, 0.68)},
-		{"p": Vector3(-15.5, y + 3.0, 36.5), "s": Vector3(21, 6, 9), "c": Color(0.75, 0.64, 0.50)},
-		{"p": Vector3(15.5, y + 3.0, 36.5), "s": Vector3(21, 6, 9), "c": Color(0.64, 0.69, 0.61)},
-		{"p": Vector3(-36.5, y + 3.0, -14.5), "s": Vector3(9, 6, 23), "c": Color(0.75, 0.70, 0.64)},
-		{"p": Vector3(-36.5, y + 3.0, 25.0), "s": Vector3(9, 6, 9), "c": Color(0.72, 0.55, 0.45)},
-		{"p": Vector3(36.5, y + 3.0, 15.0), "s": Vector3(9, 6, 22), "c": Color(0.78, 0.68, 0.51)},
-		{"p": Vector3(36.5, y + 3.0, -23.0), "s": Vector3(9, 6, 8), "c": Color(0.79, 0.73, 0.49)}
-	]
-	for i in range(facades.size()):
-		var f: Dictionary = facades[i]
-		_plaza_box("Comercio_%02d" % i, f["s"], f["p"], f["c"], true)
-		var long_front: bool = f["s"].x > f["s"].z
-		var front: Vector3 = f["p"] + Vector3(0, 0, f["s"].z * 0.5 + 0.06) if long_front else f["p"] + Vector3(f["s"].x * 0.5 + 0.06, 0, 0)
-		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if long_front else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.13, 0.22, 0.27))
-		# Dos paños de vidrio por fachada, con reflejo suave y marcos implícitos en el revoque.
-		for window_side in [-1.0, 1.0]:
-			if long_front:
-				_plaza_box("Ventana_Comercio_%02d" % i, Vector3(1.65, 1.35, 0.075), front + Vector3(window_side * minf(f["s"].x * 0.27, 4.0), 0.10, 0.08), Color(0.20, 0.31, 0.36))
-			else:
-				_plaza_box("Ventana_Comercio_%02d" % i, Vector3(0.075, 1.35, 1.65), front + Vector3(0.08, 0.10, window_side * minf(f["s"].z * 0.27, 4.0)), Color(0.20, 0.31, 0.36))
-	# Dos kioscos, parada techada y bancos.
-	_plaza_box("Kiosco_Oeste", Vector3(2.2, 2.4, 3.2), Vector3(-21.7, y + 1.2, 10.6), Color(0.27, 0.29, 0.30), true)
-	_plaza_box("Kiosco_Este", Vector3(2.4, 2.4, 3.2), Vector3(21.8, y + 1.2, -10.6), Color(0.13, 0.30, 0.58), true)
-	for p in [Vector3(11.8, 0, -19), Vector3(16.2, 0, -19), Vector3(11.8, 0, -16), Vector3(16.2, 0, -16)]:
-		_plaza_box("Parada_Columna", Vector3(0.16, 2.6, 0.16), Vector3(p.x, y + 1.3, p.z), Color(0.20, 0.22, 0.22), true)
-	_plaza_box("Parada_Techo", Vector3(5.0, 0.16, 3.8), Vector3(14.0, y + 2.7, -17.5), Color(0.28, 0.30, 0.31))
-	for p in [Vector3(-3.3, 0, 12), Vector3(3.3, 0, 12), Vector3(-3.3, 0, -12), Vector3(3.3, 0, -12), Vector3(12, 0, -3.3), Vector3(12, 0, 3.3), Vector3(-12, 0, -3.3), Vector3(-12, 0, 3.3)]:
-		_spawn_bench(Vector3(p.x, y, p.z))
-	for p in [Vector3(-3.4, 0, 7.2), Vector3(3.4, 0, -7.2), Vector3(7.2, 0, 3.4), Vector3(-7.2, 0, -3.4)]:
-		_plaza_box("Papelera", Vector3(0.42, 0.8, 0.42), Vector3(p.x, y + 0.55, p.z), Color(0.18, 0.20, 0.20), true)
-	# Faroles modernos en la plaza y faroles altos en las calles.
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			for d in [7.4, 19.5]:
-				_spawn_lamp(Vector3(sx * d, y, sz * (d if d == 19.5 else 4.6)), d == 19.5)
-	for d in [-20.0, -6.0, 8.0, 21.0]:
-		_spawn_lamp(Vector3(d, y, -31.1), true)
-		_spawn_lamp(Vector3(d, y, 31.1), true)
-		_spawn_lamp(Vector3(-31.1, y, d), true)
-		_spawn_lamp(Vector3(31.1, y, d), true)
-
-func _spawn_bench(at: Vector3) -> void:
-	var root := Node3D.new()
-	root.name = "Banco_Plaza"
-	root.position = at
-	var metal := StandardMaterial3D.new()
-	metal.albedo_color = Color(0.20, 0.22, 0.23)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.34, 0.24, 0.14)
-	for i in range(4):
-		var seat := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(1.7, 0.08, 0.12)
-		seat.mesh = mesh
-		seat.position = Vector3(0, 0.48, -0.18 + float(i) * 0.14)
-		seat.material_override = wood
-		root.add_child(seat)
-	for i in range(3):
-		var back := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(1.7, 0.12, 0.08)
-		back.mesh = mesh
-		back.position = Vector3(0, 0.65 + float(i) * 0.14, -0.28)
-		back.material_override = wood
-		root.add_child(back)
-	for sx in [-0.8, 0.8]:
-		var leg := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(0.08, 0.5, 0.65)
-		leg.mesh = mesh
-		leg.position = Vector3(sx, 0.25, 0.05)
-		leg.material_override = metal
-		root.add_child(leg)
-	add_child(root)
-
-func _spawn_lamp(at: Vector3, tall: bool) -> void:
-	var height := 7.0 if tall else 4.5
-	var pole := MeshInstance3D.new()
-	var pole_mesh := CylinderMesh.new()
-	pole_mesh.top_radius = 0.07
-	pole_mesh.bottom_radius = 0.11
-	pole_mesh.height = height
-	pole.mesh = pole_mesh
-	var metal := StandardMaterial3D.new()
-	metal.albedo_color = Color(0.25, 0.27, 0.28)
-	pole.material_override = metal
-	pole.position = at + Vector3(0, height * 0.5, 0)
-	add_child(pole)
-	var head := MeshInstance3D.new()
-	var head_mesh := BoxMesh.new()
-	head_mesh.size = Vector3(0.7, 0.14, 0.3)
-	head.mesh = head_mesh
-	var light_mat := StandardMaterial3D.new()
-	light_mat.albedo_color = Color(0.88, 0.84, 0.68)
-	light_mat.emission_enabled = true
-	light_mat.emission = Color(0.35, 0.29, 0.16)
-	head.material_override = light_mat
-	head.position = at + Vector3(0, height + 0.02, 0)
-	add_child(head)
 
 func _spawn_plaza_trees() -> void:
 	var positions: Array[Vector3] = []
@@ -838,13 +534,15 @@ func _attach_weapon_to_hand(visual: Node3D) -> void:
 			if right_hand_bone >= 0:
 				break
 		if right_hand_bone >= 0:
-			var hand_attachment := BoneAttachment3D.new()
-			hand_attachment.name = "AK47_ManoDerecha"
-			hand_attachment.bone_name = skeleton.get_bone_name(right_hand_bone)
-			skeleton.add_child(hand_attachment)
-			hand_attachment.add_child(weapon)
-			weapon.position = Vector3(0.035, 0.015, -0.045)
-			weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+			var holder := Node3D.new()
+			holder.name = "AK47_ManoDerecha"
+			holder.set_script(load("res://godot/weapon_follow.gd"))
+			holder.set("skeleton", skeleton)
+			holder.set("body", visual)
+			holder.set("player", player)
+			visual.add_child(holder)
+			weapon.scale = Vector3.ONE
+			holder.add_child(weapon)
 			_force_weapon_visible(weapon)
 		else:
 			push_warning("No se encontró hueso de mano derecha. Se usa marcador provisional; revisá el listado de huesos impreso arriba.")
@@ -881,15 +579,15 @@ func _style_round_button(button: Button, diameter: float, font_size: int = 12) -
 		style.bg_color = Color(0.07, 0.09, 0.11, 0.58)
 		style.border_color = Color(0.92, 0.96, 1.0, 0.42)
 		style.set_border_width_all(2)
-		var radius := int(diameter * 0.5)
+		var radius := int(diameter * 0.5) - 1
 		style.corner_radius_top_left = radius
 		style.corner_radius_top_right = radius
 		style.corner_radius_bottom_left = radius
 		style.corner_radius_bottom_right = radius
-		style.content_margin_left = 5.0
-		style.content_margin_right = 5.0
-		style.content_margin_top = 5.0
-		style.content_margin_bottom = 5.0
+		style.content_margin_left = diameter * 0.16
+		style.content_margin_right = diameter * 0.16
+		style.content_margin_top = diameter * 0.16
+		style.content_margin_bottom = diameter * 0.16
 		if state == "hover":
 			style.bg_color = Color(0.18, 0.22, 0.25, 0.72)
 		elif state == "pressed":
@@ -915,85 +613,106 @@ func _build_hud() -> void:
 	add_child(layer)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 
-	status_label = Label.new()
-	status_label.text = "CAMPO LIBRE 3D · PROTOTIPO GODOT"
-	status_label.position = Vector2(18, 14)
-	status_label.add_theme_font_size_override("font_size", 18)
-	root.add_child(status_label)
+	var crosshair := Control.new()
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(crosshair)
+	_anchor(crosshair, Control.PRESET_CENTER, Vector2.ZERO, Vector2(40, 40))
+	crosshair.draw.connect(func():
+		for direction in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			crosshair.draw_line(Vector2(20, 20) + direction * 6.0, Vector2(20, 20) + direction * 15.0, Color(1, 1, 1, 0.9), 2.0))
 
+	var minimap := Control.new()
+	minimap.set_script(load("res://godot/minimap.gd"))
+	minimap.position = Vector2(14, 14)
+	minimap.size = Vector2(170, 170)
+	minimap.clip_contents = true
+	minimap.set("target", player)
+	minimap.set("view", camera_pivot)
+	root.add_child(minimap)
+
+	# Distribución estilo battle royale: centro de cada control medido desde un borde.
 	var pad := Control.new()
 	joystick_pad = pad
-	pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	pad.position = Vector2(24, -184)
-	pad.custom_minimum_size = Vector2(160, 160)
-	pad.size = Vector2(160, 160)
 	root.add_child(pad)
+	_anchor(pad, Control.PRESET_BOTTOM_LEFT, Vector2(215, -172), Vector2(160, 160))
 	pad.draw.connect(func(): _draw_joystick(pad))
 
-	var jump_button := Button.new()
-	jump_button.text = "SALTAR"
-	jump_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	jump_button.position = Vector2(-98, -214)
-	_style_round_button(jump_button, 76, 11)
-	jump_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(jump_button)
-	_set_action_icon(jump_button, "res://assets/ui/jump.svg", "SALTAR")
-	action_buttons["jump"] = jump_button
+	run_button_control = _hud_button(root, "run", "run.svg", 84, Control.PRESET_BOTTOM_LEFT, Vector2(215, -340))
+	_hud_button(root, "fire2", "bullet.svg", 92, Control.PRESET_BOTTOM_LEFT, Vector2(78, -400))
+	_hud_button(root, "fire", "bullet.svg", 128, Control.PRESET_BOTTOM_RIGHT, Vector2(-232, -182))
+	_hud_button(root, "aim", "scope.svg", 84, Control.PRESET_BOTTOM_RIGHT, Vector2(-66, -326), true)
+	_hud_button(root, "jump", "jump.svg", 84, Control.PRESET_BOTTOM_RIGHT, Vector2(-62, -205))
+	_hud_button(root, "crouch", "crouch.svg", 84, Control.PRESET_BOTTOM_RIGHT, Vector2(-92, -84), true)
+	_hud_button(root, "prone", "crawl.svg", 84, Control.PRESET_BOTTOM_RIGHT, Vector2(-222, -62), true)
 
-	run_button_control = Button.new()
-	run_button_control.text = "CORRER"
-	run_button_control.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	run_button_control.position = Vector2(-188, -214)
-	_style_round_button(run_button_control, 76, 11)
-	run_button_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(run_button_control)
-	_set_action_icon(run_button_control, "res://assets/ui/run.svg", "CORRER")
-	action_buttons["run"] = run_button_control
+	# Panel del arma (arriba a la derecha): tocarlo recarga.
+	var panel := Button.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.04, 0.05, 0.07, 0.62)
+	box.border_color = Color(1.0, 0.82, 0.25, 0.9)
+	box.border_width_bottom = 3
+	for state in ["normal", "hover", "pressed", "focus"]:
+		panel.add_theme_stylebox_override(state, box)
+	root.add_child(panel)
+	_anchor(panel, Control.PRESET_TOP_RIGHT, Vector2(-134, 58), Vector2(240, 88))
+	action_buttons["reload"] = panel
+	status_label = Label.new()
+	status_label.position = Vector2(14, 8)
+	status_label.add_theme_font_size_override("font_size", 34)
+	panel.add_child(status_label)
+	weapons = Node3D.new()
+	weapons.set_script(load("res://godot/shooting.gd"))
+	weapons.set("player", player)
+	weapons.set("camera", game_camera)
+	weapons.set("holder", player.find_child("AK47_ManoDerecha", true, false))
+	weapons.set("label", status_label)
+	add_child(weapons)
+	var caption := Label.new()
+	caption.text = "AK47 · RECARGAR"
+	caption.position = Vector2(14, 56)
+	caption.add_theme_font_size_override("font_size", 16)
+	panel.add_child(caption)
 
-	var crouch_button := Button.new()
-	crouch_button.text = "AGACHAR"
-	crouch_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	crouch_button.position = Vector2(-278, -214)
-	_style_round_button(crouch_button, 76, 10)
-	crouch_button.toggle_mode = true
-	crouch_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(crouch_button)
-	_set_action_icon(crouch_button, "res://assets/ui/crouch.svg", "AGACHARSE")
-	action_buttons["crouch"] = crouch_button
+	var hp := ProgressBar.new()
+	hp.show_percentage = false
+	hp.value = 100.0
+	hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0, 0, 0, 0.45)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.93, 0.94, 0.95, 0.95)
+	hp.add_theme_stylebox_override("background", back)
+	hp.add_theme_stylebox_override("fill", fill)
+	root.add_child(hp)
+	_anchor(hp, Control.PRESET_CENTER_BOTTOM, Vector2(0, -24), Vector2(330, 14))
+	var hp_text := Label.new()
+	hp_text.text = "HP 200/200"
+	hp_text.position = Vector2(0, -24)
+	hp_text.add_theme_font_size_override("font_size", 15)
+	hp.add_child(hp_text)
 
-	var prone_button := Button.new()
-	prone_button.text = "ARRAST."
-	prone_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	prone_button.position = Vector2(-278, -126)
-	_style_round_button(prone_button, 76, 10)
-	prone_button.toggle_mode = true
-	prone_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(prone_button)
-	_set_action_icon(prone_button, "res://assets/ui/crawl.svg", "ARRASTRARSE")
-	action_buttons["prone"] = prone_button
+func _anchor(control: Control, preset: int, center: Vector2, control_size: Vector2) -> void:
+	control.set_anchors_preset(preset)
+	control.offset_left = center.x - control_size.x * 0.5
+	control.offset_top = center.y - control_size.y * 0.5
+	control.offset_right = center.x + control_size.x * 0.5
+	control.offset_bottom = center.y + control_size.y * 0.5
 
-	var aim_button := Button.new()
-	aim_button.text = "APUNTAR"
-	aim_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	aim_button.position = Vector2(-188, -126)
-	_style_round_button(aim_button, 76, 10)
-	aim_button.toggle_mode = true
-	aim_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(aim_button)
-	_set_action_icon(aim_button, "res://assets/ui/aim.svg", "APUNTAR")
-	action_buttons["aim"] = aim_button
-
-	var fire_button := Button.new()
-	fire_button.text = "DISPARAR"
-	fire_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	fire_button.position = Vector2(-128, -126)
-	_style_round_button(fire_button, 112, 12)
-	fire_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(fire_button)
-	_set_action_icon(fire_button, "res://assets/ui/fire.svg", "DISPARAR")
-	action_buttons["fire"] = fire_button
+func _hud_button(root: Control, action: String, icon: String, diameter: float, preset: int, center: Vector2, toggle: bool = false) -> Button:
+	var button := Button.new()
+	_style_round_button(button, diameter)
+	button.toggle_mode = toggle
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_set_action_icon(button, "res://assets/ui/" + icon, action)
+	root.add_child(button)
+	_anchor(button, preset, center, Vector2(diameter, diameter))
+	action_buttons[action] = button
+	return button
 
 func _set_action_icon(button: Button, path: String, label: String) -> void:
 	var texture := load(path) as Texture2D
@@ -1039,7 +758,6 @@ func _input(event: InputEvent) -> void:
 							player.prone_pressed = false
 						(action_buttons["crouch"] as Button).button_pressed = crouch_value
 						(action_buttons["prone"] as Button).button_pressed = false
-						(action_buttons["prone"] as Button).text = "ARRAST."
 					"prone":
 						var prone_value: bool = not player.prone_pressed
 						player.prone_pressed = prone_value
@@ -1047,13 +765,14 @@ func _input(event: InputEvent) -> void:
 							player.crouch_pressed = false
 							player.run_pressed = false
 						(action_buttons["prone"] as Button).button_pressed = prone_value
-						(action_buttons["prone"] as Button).text = "LEVANTAR" if prone_value else "ARRAST."
 						(action_buttons["crouch"] as Button).button_pressed = false
 					"aim":
 						player.aim_pressed = not player.aim_pressed
 						(action_buttons["aim"] as Button).button_pressed = player.aim_pressed
-					"fire":
-						_shoot()
+					"fire", "fire2":
+						weapons.try_shoot()
+					"reload":
+						weapons.reload()
 				return
 			if joystick_pad and joystick_pad.get_global_rect().has_point(event.position):
 				joystick_touch_id = touch_id
@@ -1063,7 +782,7 @@ func _input(event: InputEvent) -> void:
 				joystick_pad.queue_redraw()
 				return
 			var viewport_size := get_viewport().get_visible_rect().size
-			if event.position.x > viewport_size.x * 0.42 and event.position.y < viewport_size.y - 260.0:
+			if event.position.x > viewport_size.x * 0.42:
 				touch_look_id = touch_id
 				last_look = event.position
 		else:
@@ -1092,6 +811,9 @@ func _input(event: InputEvent) -> void:
 			joystick = _joystick_vector(local_point)
 			_update_joystick_auto_run()
 			joystick_pad.queue_redraw()
+		elif active_touch_actions.get(event.index, "") in ["fire", "fire2"]:
+			camera_pivot.rotation.y -= event.relative.x * 0.006
+			camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - event.relative.y * 0.004, -0.65, 0.35)
 		elif event.index == touch_look_id:
 			var look_delta: Vector2 = event.position - last_look
 			last_look = event.position
@@ -1111,30 +833,17 @@ func _update_run_state() -> void:
 	if player:
 		player.run_pressed = run_button_held or joystick_auto_run
 
-func _shoot() -> void:
-	if shot_cooldown > 0.0 or ammo <= 0 or not camera_pivot:
-		return
-	shot_cooldown = 0.12
-	ammo -= 1
-	if player:
-		player.play_action(["shoot"])
-	var camera := game_camera
-	if camera:
-		var origin := camera.global_position
-		var finish := origin - camera.global_transform.basis.z * 120.0
-		var query := PhysicsRayQueryParameters3D.create(origin, finish)
-		query.exclude = [player]
-		get_world_3d().direct_space_state.intersect_ray(query)
-	if status_label:
-		status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
-
 func _process(delta: float) -> void:
 	for cloud in get_children():
 		if cloud.has_meta("cloud_speed"):
 			cloud.position.x += float(cloud.get_meta("cloud_speed")) * delta
 			if cloud.position.x > 115.0:
 				cloud.position.x = -115.0
-	shot_cooldown = maxf(0.0, shot_cooldown - delta)
+	# Disparo automático mientras se mantiene apretado.
+	for held in active_touch_actions.values():
+		if held == "fire" or held == "fire2":
+			weapons.try_shoot()
+			break
 	if player:
 		player.mobile_direction = joystick
 	if game_camera and player:
@@ -1144,6 +853,3 @@ func _process(delta: float) -> void:
 		elif player.run_pressed and player.mobile_direction.length() > 0.08:
 			target_fov = 58.0
 		game_camera.fov = lerpf(game_camera.fov, target_fov, 1.0 - exp(-delta * 6.5))
-	if player:
-		if status_label:
-			status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo

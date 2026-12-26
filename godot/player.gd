@@ -19,6 +19,7 @@ var animation_player: AnimationPlayer
 var current_animation := ""
 var visual_root: Node3D
 var camera_pivot: Node3D
+var fire_timer := 0.0 # Mayor que 0 mientras se dispara.
 
 func _ready() -> void:
 	# The GLB visual is attached immediately after this CharacterBody enters
@@ -141,6 +142,9 @@ func _physics_process(delta: float) -> void:
 	if moving and visual_root:
 		var local_direction: Vector3 = global_transform.basis.inverse() * direction
 		visual_root.rotation.y = atan2(-local_direction.x, -local_direction.z)
+	fire_timer = maxf(0.0, fire_timer - delta)
+	if fire_timer > 0.0 and visual_root and camera_pivot:
+		visual_root.rotation.y = camera_pivot.rotation.y # Mira hacia donde dispara.
 	var speed := walk_speed
 	if prone_pressed:
 		speed = crawl_speed
