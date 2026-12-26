@@ -18,10 +18,11 @@ jobs:
       - name: Set up Java and Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 34
-          build-tools: 34.0.0
-          ndk-version: 23.2.8568313
-          cmake-version: 3.10.2.4988404
+          packages: platform-tools
+
+      - name: Install Android export packages
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313" "cmake;3.10.2.4988404"
 
       - name: Create temporary Android debug signing key
         run: |
