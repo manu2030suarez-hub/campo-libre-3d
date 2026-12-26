@@ -269,10 +269,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif not event.pressed and event.index == touch_look_id:
 			touch_look_id = -1
 	elif event is InputEventScreenDrag and event.index == touch_look_id:
-		var delta := event.position - last_look
+		var look_delta: Vector2 = event.position - last_look
 		last_look = event.position
-		player.rotate_y(-delta.x * 0.006)
-		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - delta.y * 0.004, -0.65, 0.35)
+		player.rotate_y(-look_delta.x * 0.006)
+		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - look_delta.y * 0.004, -0.65, 0.35)
 
 func _shoot() -> void:
 	if shot_cooldown > 0.0 or ammo <= 0 or not camera_pivot:
