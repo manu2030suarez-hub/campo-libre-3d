@@ -195,8 +195,8 @@ func _spawn_plaza() -> void:
 	# Cuatro canteros de césped con bordes de hormigón.
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			var cx := sx * 12.7
-			var cz := sz * 12.7
+			var cx: float = sx * 12.7
+			var cz: float = sz * 12.7
 			_plaza_box("Cantero_Pasto", Vector3(15, 0.13, 15), Vector3(cx, y + 0.12, cz), lawn)
 			_plaza_box("Borde_Cantero_Norte", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz - sz * 7.65), concrete)
 			_plaza_box("Borde_Cantero_Sur", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz + sz * 7.65), concrete)
@@ -259,7 +259,7 @@ func _spawn_plaza() -> void:
 	for i in range(facades.size()):
 		var f: Dictionary = facades[i]
 		_plaza_box("Comercio_%02d" % i, f["s"], f["p"], f["c"], true)
-		var front := f["p"] + Vector3(0, 0, 4.56) if f["s"].x > f["s"].z else f["p"] + Vector3(4.56, 0, 0)
+		var front: Vector3 = f["p"] + Vector3(0, 0, 4.56) if f["s"].x > f["s"].z else f["p"] + Vector3(4.56, 0, 0)
 		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if f["s"].x > f["s"].z else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.20, 0.28, 0.32))
 	# Dos kioscos, parada techada y bancos.
 	_plaza_box("Kiosco_Oeste", Vector3(2.2, 2.4, 3.2), Vector3(-21.7, y + 1.2, 10.6), Color(0.27, 0.29, 0.30), true)
@@ -404,8 +404,8 @@ func _spawn_field_grass() -> void:
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			for i in range(225):
-				var x := sx * rng.randf_range(5.7, 19.8)
-				var z := sz * rng.randf_range(5.7, 19.8)
+				var x: float = sx * rng.randf_range(5.7, 19.8)
+				var z: float = sz * rng.randf_range(5.7, 19.8)
 				var transform := Transform3D(Basis().rotated(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * rng.randf_range(0.55, 1.15)), Vector3(x, 0.29, z))
 				multi.set_instance_transform(count, transform)
 				count += 1
