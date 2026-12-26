@@ -6,11 +6,13 @@ on:
     types: [completed]
     branches: [main, android-visual-test]
   workflow_dispatch:
+  push:
+    branches: [android-visual-test]
 
 jobs:
   android:
     name: Export Android APK
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout validated commit
