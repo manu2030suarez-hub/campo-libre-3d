@@ -73,6 +73,9 @@ jobs:
       - name: Create Android virtual device
         run: |
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.android/avd"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           test -x "$ANDROID_HOME/emulator/emulator"
           echo no | avdmanager create avd --force -n campo-libre-ci -k "system-images;android-30;google_apis;x86_64" --device "pixel_2"
           "$ANDROID_HOME/emulator/emulator" -list-avds
