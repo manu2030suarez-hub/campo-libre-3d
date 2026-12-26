@@ -1,0 +1,210 @@
+extends Node3D
+
+const PLAYER_SCRIPT = preload("res://godot/player.gd")
+const CHARACTER_PATHS = [
+	"res://assets/personajes/criminal.glb",
+	"res://assets/personajes/chica.glb",
+	"res://assets/personajes/saku.glb"
+]
+
+var player: CharacterBody3D
+var camera_pivot: Node3D
+var joystick := Vector2.ZERO
+var touch_look_id := -1
+var last_look := Vector2.ZERO
+var status_label: Label
+
+func _ready() -> void:
+	_build_world()
+	_build_player()
+	_build_hud()
+
+func _build_world() -> void:
+	var world_env := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = Sky.new()
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.62, 0.72, 0.78)
+	env.ambient_light_energy = 0.8
+	world_env.environment = env
+	add_child(world_env)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
+	sun.light_energy = 1.35
+	add_child(sun)
+
+	var ground := StaticBody3D.new()
+	ground.name = "Suelo"
+	var mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(260, 260)
+	mesh.mesh = plane
+	var grass := StandardMaterial3D.new()
+	grass.albedo_color = Color(0.22, 0.36, 0.16)
+	grass.roughness = 1.0
+	mesh.material_override = grass
+	ground.add_child(mesh)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(260, 0.5, 260)
+	collision.shape = shape
+	collision.position.y = -0.25
+	ground.add_child(collision)
+	add_child(ground)
+
+	# Plaza inicial: bloques provisionales que luego se sustituyen por los GLB del mapa.
+	for i in range(8):
+		var tree := _make_tree()
+		var angle := TAU * float(i) / 8.0
+		tree.position = Vector3(cos(angle) * 13.0, 0, sin(angle) * 13.0)
+		add_child(tree)
+
+func _make_tree() -> Node3D:
+	var root := Node3D.new()
+	var trunk := MeshInstance3D.new()
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.22
+	trunk_mesh.bottom_radius = 0.32
+	trunk_mesh.height = 2.4
+	trunk.mesh = trunk_mesh
+	trunk.position.y = 1.2
+	var bark := StandardMaterial3D.new()
+	bark.albedo_color = Color(0.28, 0.16, 0.08)
+	trunk.material_override = bark
+	root.add_child(trunk)
+	var crown := MeshInstance3D.new()
+	var crown_mesh := SphereMesh.new()
+	crown_mesh.radius = 1.45
+	crown_mesh.height = 2.8
+	crown.mesh = crown_mesh
+	crown.position.y = 3.0
+	var leaves := StandardMaterial3D.new()
+	leaves.albedo_color = Color(0.12, 0.32, 0.10)
+	crown.material_override = leaves
+	root.add_child(crown)
+	return root
+
+func _build_player() -> void:
+	player = CharacterBody3D.new()
+	player.name = "Jugador"
+	player.set_script(PLAYER_SCRIPT)
+	add_child(player)
+	player.position = Vector3(0, 1.0, 5.0)
+
+	var visual := Node3D.new()
+	visual.name = "Visual"
+	player.add_child(visual)
+	var loaded_character: PackedScene
+	for path in CHARACTER_PATHS:
+		if ResourceLoader.exists(path):
+			loaded_character = load(path) as PackedScene
+			if loaded_character:
+				break
+	if loaded_character:
+		var model := loaded_character.instantiate()
+		model.scale = Vector3.ONE
+		visual.add_child(model)
+	else:
+		_add_placeholder_player(visual)
+
+	camera_pivot = Node3D.new()
+	camera_pivot.position = Vector3(0, 1.5, 0)
+	player.add_child(camera_pivot)
+	var camera := Camera3D.new()
+	camera.position = Vector3(0, 1.0, 5.0)
+	camera.rotation_degrees.x = -10
+	camera.current = true
+	camera_pivot.add_child(camera)
+
+func _add_placeholder_player(parent: Node3D) -> void:
+	var body := MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.38
+	capsule.height = 1.8
+	body.mesh = capsule
+	body.position.y = 0.9
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.22, 0.30, 0.22)
+	body.material_override = mat
+	parent.add_child(body)
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(root)
+
+	status_label = Label.new()
+	status_label.text = "CAMPO LIBRE 3D · PROTOTIPO GODOT"
+	status_label.position = Vector2(18, 14)
+	status_label.add_theme_font_size_override("font_size", 18)
+	root.add_child(status_label)
+
+	var pad := Control.new()
+	pad.position = Vector2(24, -184)
+	pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	pad.custom_minimum_size = Vector2(160, 160)
+	pad.gui_input.connect(_on_joystick_input)
+	root.add_child(pad)
+	pad.draw.connect(func(): _draw_joystick(pad))
+
+	var jump_button := Button.new()
+	jump_button.text = "SALTAR"
+	jump_button.size = Vector2(104, 64)
+	jump_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	jump_button.position = Vector2(-132, -92)
+	jump_button.pressed.connect(func(): player.jump_requested = true)
+	root.add_child(jump_button)
+
+	var run_button := Button.new()
+	run_button.text = "CORRER"
+	run_button.size = Vector2(104, 58)
+	run_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	run_button.position = Vector2(-132, -166)
+	run_button.button_down.connect(func(): player.run_pressed = true)
+	run_button.button_up.connect(func(): player.run_pressed = false)
+	root.add_child(run_button)
+
+func _draw_joystick(pad: Control) -> void:
+	pad.draw_circle(Vector2(80, 80), 68, Color(1, 1, 1, 0.18))
+	pad.draw_arc(Vector2(80, 80), 68, 0, TAU, 48, Color(1, 1, 1, 0.55), 3)
+	pad.draw_circle(Vector2(80, 80) + joystick * 42.0, 27, Color(1, 1, 1, 0.65))
+
+func _on_joystick_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			joystick = _joystick_vector(event.position)
+		else:
+			joystick = Vector2.ZERO
+	elif event is InputEventScreenDrag:
+		joystick = _joystick_vector(event.position)
+	elif event is InputEventMouseButton:
+		joystick = _joystick_vector(event.position) if event.pressed else Vector2.ZERO
+	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		joystick = _joystick_vector(event.position)
+
+func _joystick_vector(point: Vector2) -> Vector2:
+	var center := Vector2(80, 80)
+	return ((point - center) / 58.0).limit_length(1.0)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed and event.position.x > get_viewport().get_visible_rect().size.x * 0.42:
+			touch_look_id = event.index
+			last_look = event.position
+		elif not event.pressed and event.index == touch_look_id:
+			touch_look_id = -1
+	elif event is InputEventScreenDrag and event.index == touch_look_id:
+		var delta := event.position - last_look
+		last_look = event.position
+		player.rotate_y(-delta.x * 0.006)
+		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x - delta.y * 0.004, -0.65, 0.35)
+
+func _process(_delta: float) -> void:
+	if player:
+		player.mobile_direction = joystick
+		if status_label:
+			status_label.text = "CAMPO LIBRE 3D · GODOT 4"
