@@ -111,7 +111,7 @@ void sky() {
 	ground_shader.code = """
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
-varying vec3 ground_pos;
+varying vec2 ground_pos;
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
@@ -252,7 +252,7 @@ func _spawn_plaza() -> void:
 	var concrete := Color(0.62, 0.62, 0.57)
 	var asphalt := Color(0.19, 0.20, 0.19)
 	var red_curb := Color(0.62, 0.12, 0.10)
-	var lawn := Color(0.25, 0.43, 0.16)
+	var lawn := gravel # La plaza queda sin matas de pasto.
 	var white := Color(0.88, 0.87, 0.80)
 	# Interior de tierra colorada y anillos de vereda, cordón y calzada.
 	_plaza_box("Plaza_Tierra_Colorada", Vector3(42, 0.12, 42), Vector3(0, y, 0), gravel)
@@ -717,33 +717,7 @@ void fragment() {
 	field_instance.multimesh = field_multi
 	add_child(field_instance)
 
-	# Los cuatro canteros de Plaza Sandino conservan sus matas densas.
-	var bed_multi := MultiMesh.new()
-	bed_multi.transform_format = MultiMesh.TRANSFORM_3D
-	bed_multi.use_colors = true
-	bed_multi.use_custom_data = true
-	bed_multi.mesh = blade_mesh
-	bed_multi.instance_count = 1200
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261226
-	var count := 0
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			for i in range(300):
-				var x: float = sx * rng.randf_range(5.65, 19.75)
-				var z: float = sz * rng.randf_range(5.65, 19.75)
-				var size := rng.randf_range(0.72, 1.28)
-				var rotation := rng.randf_range(0.0, TAU)
-				var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3.ONE * size)
-				bed_multi.set_instance_transform(count, Transform3D(basis, Vector3(x, 0.065, z)))
-				var tint := Color(0.70, 0.60, 0.27) if rng.randf() < 0.48 else Color(0.40, 0.44, 0.18)
-				bed_multi.set_instance_color(count, tint)
-				bed_multi.set_instance_custom_data(count, Color(rng.randf(), 0.0, 0.0, 1.0))
-				count += 1
-	var bed_instance := MultiMeshInstance3D.new()
-	bed_instance.name = "Pasto_Texturizado_Canteros"
-	bed_instance.multimesh = bed_multi
-	add_child(bed_instance)
+	# Se eliminó el pasto generado de los cuatro canteros de la plaza.
 
 func _add_tree_trunk_collision(tree: Node3D, tree_type: String) -> void:
 	var body := StaticBody3D.new()
