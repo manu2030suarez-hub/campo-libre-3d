@@ -83,12 +83,12 @@ void sky() {
 	var ground_uvs := PackedVector2Array()
 	var ground_normals := PackedVector3Array()
 	var ground_indices := PackedInt32Array()
-	var ground_segments := 130
-	var ground_step := 260.0 / float(ground_segments)
+	var ground_segments := 300
+	var ground_step := 600.0 / float(ground_segments)
 	for iz in range(ground_segments + 1):
-		var z := -130.0 + float(iz) * ground_step
+		var z := -300.0 + float(iz) * ground_step
 		for ix in range(ground_segments + 1):
-			var x := -130.0 + float(ix) * ground_step
+			var x := -300.0 + float(ix) * ground_step
 			ground_vertices.append(Vector3(x, _river_channel_height(x, z), z))
 			ground_uvs.append(Vector2(float(ix) / 8.0, float(iz) / 8.0))
 			ground_normals.append(Vector3.UP)
@@ -110,6 +110,8 @@ void sky() {
 	var grass := StandardMaterial3D.new()
 	grass.albedo_color = Color(0.22, 0.36, 0.16)
 	grass.roughness = 1.0
+	# La malla procedural debe verse desde ambos sentidos por la orientación de sus triángulos.
+	grass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.material_override = grass
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
@@ -120,7 +122,7 @@ void sky() {
 	var floor_collision := CollisionShape3D.new()
 	floor_collision.name = "Colision_Suelo_Base"
 	var floor_shape := BoxShape3D.new()
-	floor_shape.size = Vector3(260.0, 1.0, 260.0)
+	floor_shape.size = Vector3(600.0, 1.0, 600.0)
 	floor_collision.shape = floor_shape
 	floor_collision.position.y = -0.5
 	ground.add_child(floor_collision)
