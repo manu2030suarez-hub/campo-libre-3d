@@ -358,7 +358,7 @@ func _spawn_plaza_trees() -> void:
 		if scene:
 			var tree := scene.instantiate()
 			tree.position = positions[i]
-		tree.scale = Vector3.ONE * (0.8 if i % 3 == 0 else 0.95)
+			tree.scale = Vector3.ONE * (0.8 if i % 3 == 0 else 0.95)
 			add_child(tree)
 			_add_tree_trunk_collision(tree, file_name)
 	# Árboles de borde para enmarcar el barrio sin invadir los caminos.
