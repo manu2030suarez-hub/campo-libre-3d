@@ -157,6 +157,248 @@ func _spawn_map_assets() -> void:
 	_spawn_river()
 	_spawn_field_grass()
 
+func _plaza_box(label: String, size: Vector3, at: Vector3, color: Color, solid: bool = false) -> Node3D:
+	var parent: Node3D
+	if solid:
+		var body := StaticBody3D.new()
+		body.name = label
+		var collision := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = size
+		collision.shape = shape
+		body.add_child(collision)
+		parent = body
+	else:
+		parent = Node3D.new()
+		parent.name = label
+	var mesh_instance := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = size
+	mesh_instance.mesh = box_mesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.94
+	mesh_instance.material_override = material
+	mesh_instance.position = Vector3.ZERO
+	parent.add_child(mesh_instance)
+	parent.position = at
+	add_child(parent)
+	return parent
+
+func _spawn_plaza() -> void:
+	# Recreación nativa de Plaza Sandino basada en index.html: plaza central,
+	# canteros, caminos, estatua, iglesia, comercios y mobiliario urbano.
+	var y := 0.08
+	var gravel := Color(0.48, 0.36, 0.25)
+	var concrete := Color(0.62, 0.62, 0.57)
+	var asphalt := Color(0.19, 0.20, 0.19)
+	var red_curb := Color(0.62, 0.12, 0.10)
+	var lawn := Color(0.25, 0.43, 0.16)
+	var white := Color(0.88, 0.87, 0.80)
+	# Interior de tierra colorada y anillos de vereda, cordón y calzada.
+	_plaza_box("Plaza_Tierra_Colorada", Vector3(42, 0.12, 42), Vector3(0, y, 0), gravel)
+	for side in [-1.0, 1.0]:
+		_plaza_box("Vereda_Interior", Vector3(46, 0.16, 2), Vector3(0, y + 0.04, side * 22), concrete)
+		_plaza_box("Vereda_Interior", Vector3(2, 0.16, 42), Vector3(side * 22, y + 0.04, 0), concrete)
+		_plaza_box("Cordón_Rojo", Vector3(46.5, 0.18, 0.35), Vector3(0, y + 0.05, side * 23.1), red_curb)
+		_plaza_box("Cordón_Rojo", Vector3(0.35, 0.18, 46), Vector3(side * 23.1, y + 0.05, 0), red_curb)
+		_plaza_box("Calle_Asfalto", Vector3(60, 0.14, 7), Vector3(0, y - 0.02, side * 26.7), asphalt)
+		_plaza_box("Calle_Asfalto", Vector3(7, 0.14, 46), Vector3(side * 26.7, y - 0.02, 0), asphalt)
+		_plaza_box("Vereda_Comercios", Vector3(64.5, 0.16, 2), Vector3(0, y + 0.04, side * 31.2), concrete)
+		_plaza_box("Vereda_Comercios", Vector3(2, 0.16, 60), Vector3(side * 31.2, y + 0.04, 0), concrete)
+	# Cruces peatonales en las cuatro esquinas de acceso.
+	for i in range(-3, 4):
+		var stripe := float(i) * 0.9
+		for side in [-1.0, 1.0]:
+			_plaza_box("Cebra", Vector3(0.56, 0.025, 5.4), Vector3(stripe, y + 0.13, side * 26.3), white)
+			_plaza_box("Cebra", Vector3(5.4, 0.025, 0.56), Vector3(side * 26.3, y + 0.13, stripe), white)
+	# Caminos en cruz y explanada de la estatua.
+	_plaza_box("Camino_Central", Vector3(3.6, 0.07, 42), Vector3(0, y + 0.12, 0), concrete)
+	_plaza_box("Camino_Central", Vector3(42, 0.07, 3.6), Vector3(0, y + 0.12, 0), concrete)
+	_plaza_box("Plazoleta_Central", Vector3(10, 0.08, 10), Vector3(0, y + 0.14, 0), white)
+	_plaza_box("Tapiz_Piedritas", Vector3(6.6, 0.09, 6.6), Vector3(0, y + 0.20, 0), Color(0.55, 0.53, 0.46))
+	# Cuatro canteros de césped con bordes de hormigón.
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var cx: float = sx * 12.7
+			var cz: float = sz * 12.7
+			_plaza_box("Cantero_Pasto", Vector3(15, 0.13, 15), Vector3(cx, y + 0.12, cz), lawn)
+			_plaza_box("Borde_Cantero_Norte", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz - sz * 7.65), concrete)
+			_plaza_box("Borde_Cantero_Sur", Vector3(15.5, 0.2, 0.32), Vector3(cx, y + 0.20, cz + sz * 7.65), concrete)
+			_plaza_box("Borde_Cantero_Lateral", Vector3(0.32, 0.2, 15), Vector3(cx - sx * 7.65, y + 0.20, cz), concrete)
+			_plaza_box("Borde_Cantero_Lateral", Vector3(0.32, 0.2, 15), Vector3(cx + sx * 7.65, y + 0.20, cz), concrete)
+	# Monumento central sobre pedestal.
+	_plaza_box("Base_Estatua", Vector3(3.2, 0.5, 3.2), Vector3(0, y + 0.42, 0), white, true)
+	_plaza_box("Pedestal_Estatua", Vector3(2.7, 3.1, 2.7), Vector3(0, y + 2.20, 0), Color(0.69, 0.68, 0.62), true)
+	_plaza_box("Cornisa_Estatua", Vector3(3.0, 0.3, 3.0), Vector3(0, y + 3.85, 0), white)
+	var statue := Node3D.new()
+	statue.name = "Estatua_Central"
+	var torso := MeshInstance3D.new()
+	var torso_mesh := CapsuleMesh.new()
+	torso_mesh.radius = 0.43
+	torso_mesh.height = 1.55
+	torso.mesh = torso_mesh
+	var bronze := StandardMaterial3D.new()
+	bronze.albedo_color = Color(0.30, 0.33, 0.29)
+	torso.material_override = bronze
+	torso.position = Vector3(0, y + 5.0, 0)
+	statue.add_child(torso)
+	var head := MeshInstance3D.new()
+	var head_mesh := SphereMesh.new()
+	head_mesh.radius = 0.23
+	head_mesh.height = 0.46
+	head.mesh = head_mesh
+	head.material_override = bronze
+	head.position = Vector3(0, y + 5.95, 0)
+	statue.add_child(head)
+	add_child(statue)
+	# Iglesia al norte: nave, fachada, reloj, columnas y campanario.
+	_plaza_box("Iglesia_Nave", Vector3(16, 10.5, 14), Vector3(0, y + 4.9, -40), Color(0.70, 0.68, 0.60), true)
+	_plaza_box("Iglesia_Fachada", Vector3(11, 11.5, 0.7), Vector3(0, y + 5.4, -32.7), Color(0.78, 0.75, 0.66))
+	_plaza_box("Iglesia_Puerta", Vector3(2.5, 4.4, 0.12), Vector3(0, y + 2.2, -32.25), Color(0.25, 0.18, 0.12))
+	_plaza_box("Iglesia_Campanario", Vector3(4.2, 18, 4.2), Vector3(-7.8, y + 9, -34), Color(0.72, 0.69, 0.61), true)
+	var clock_face := MeshInstance3D.new()
+	var clock_mesh := CylinderMesh.new()
+	clock_mesh.top_radius = 0.98
+	clock_mesh.bottom_radius = 0.98
+	clock_mesh.height = 0.12
+	clock_face.mesh = clock_mesh
+	clock_face.rotation_degrees.x = 90
+	clock_face.position = Vector3(0, y + 7.9, -32.15)
+	var clock_mat := StandardMaterial3D.new()
+	clock_mat.albedo_color = Color(0.90, 0.84, 0.67)
+	clock_face.material_override = clock_mat
+	add_child(clock_face)
+	_plaza_box("Iglesia_Aguja", Vector3(0.12, 6.5, 0.12), Vector3(-7.8, y + 24.2, -34), Color(0.22, 0.22, 0.20))
+	# Comercios y edificios bajos en los cuatro lados, con fachadas variadas.
+	var facades := [
+		{"p": Vector3(-18.5, y + 3.0, -36.5), "s": Vector3(15, 6, 9), "c": Color(0.72, 0.68, 0.55)},
+		{"p": Vector3(19.5, y + 3.0, -36.0), "s": Vector3(13, 6, 9), "c": Color(0.57, 0.66, 0.68)},
+		{"p": Vector3(-15.5, y + 3.0, 36.5), "s": Vector3(21, 6, 9), "c": Color(0.75, 0.64, 0.50)},
+		{"p": Vector3(15.5, y + 3.0, 36.5), "s": Vector3(21, 6, 9), "c": Color(0.64, 0.69, 0.61)},
+		{"p": Vector3(-36.5, y + 3.0, -14.5), "s": Vector3(9, 6, 23), "c": Color(0.75, 0.70, 0.64)},
+		{"p": Vector3(-36.5, y + 3.0, 25.0), "s": Vector3(9, 6, 9), "c": Color(0.72, 0.55, 0.45)},
+		{"p": Vector3(36.5, y + 3.0, 15.0), "s": Vector3(9, 6, 22), "c": Color(0.78, 0.68, 0.51)},
+		{"p": Vector3(36.5, y + 3.0, -23.0), "s": Vector3(9, 6, 8), "c": Color(0.79, 0.73, 0.49)}
+	]
+	for i in range(facades.size()):
+		var f: Dictionary = facades[i]
+		_plaza_box("Comercio_%02d" % i, f["s"], f["p"], f["c"], true)
+		var front: Vector3 = f["p"] + Vector3(0, 0, 4.56) if f["s"].x > f["s"].z else f["p"] + Vector3(4.56, 0, 0)
+		_plaza_box("Frente_Comercio_%02d" % i, Vector3(2.1, 2.4, 0.12) if f["s"].x > f["s"].z else Vector3(0.12, 2.4, 2.1), front + Vector3(0, -0.3, 0), Color(0.20, 0.28, 0.32))
+	# Dos kioscos, parada techada y bancos.
+	_plaza_box("Kiosco_Oeste", Vector3(2.2, 2.4, 3.2), Vector3(-21.7, y + 1.2, 10.6), Color(0.27, 0.29, 0.30), true)
+	_plaza_box("Kiosco_Este", Vector3(2.4, 2.4, 3.2), Vector3(21.8, y + 1.2, -10.6), Color(0.13, 0.30, 0.58), true)
+	for p in [Vector3(11.8, 0, -19), Vector3(16.2, 0, -19), Vector3(11.8, 0, -16), Vector3(16.2, 0, -16)]:
+		_plaza_box("Parada_Columna", Vector3(0.16, 2.6, 0.16), Vector3(p.x, y + 1.3, p.z), Color(0.20, 0.22, 0.22), true)
+	_plaza_box("Parada_Techo", Vector3(5.0, 0.16, 3.8), Vector3(14.0, y + 2.7, -17.5), Color(0.28, 0.30, 0.31))
+	for p in [Vector3(-3.3, 0, 12), Vector3(3.3, 0, 12), Vector3(-3.3, 0, -12), Vector3(3.3, 0, -12), Vector3(12, 0, -3.3), Vector3(12, 0, 3.3), Vector3(-12, 0, -3.3), Vector3(-12, 0, 3.3)]:
+		_spawn_bench(Vector3(p.x, y, p.z))
+	for p in [Vector3(-3.4, 0, 7.2), Vector3(3.4, 0, -7.2), Vector3(7.2, 0, 3.4), Vector3(-7.2, 0, -3.4)]:
+		_plaza_box("Papelera", Vector3(0.42, 0.8, 0.42), Vector3(p.x, y + 0.55, p.z), Color(0.18, 0.20, 0.20), true)
+	# Faroles modernos en la plaza y faroles altos en las calles.
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			for d in [7.4, 19.5]:
+				_spawn_lamp(Vector3(sx * d, y, sz * (d if d == 19.5 else 4.6)), d == 19.5)
+	for d in [-20.0, -6.0, 8.0, 21.0]:
+		_spawn_lamp(Vector3(d, y, -31.1), true)
+		_spawn_lamp(Vector3(d, y, 31.1), true)
+		_spawn_lamp(Vector3(-31.1, y, d), true)
+		_spawn_lamp(Vector3(31.1, y, d), true)
+
+func _spawn_bench(at: Vector3) -> void:
+	var root := Node3D.new()
+	root.name = "Banco_Plaza"
+	root.position = at
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color(0.20, 0.22, 0.23)
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.34, 0.24, 0.14)
+	for i in range(4):
+		var seat := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(1.7, 0.08, 0.12)
+		seat.mesh = mesh
+		seat.position = Vector3(0, 0.48, -0.18 + float(i) * 0.14)
+		seat.material_override = wood
+		root.add_child(seat)
+	for i in range(3):
+		var back := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(1.7, 0.12, 0.08)
+		back.mesh = mesh
+		back.position = Vector3(0, 0.65 + float(i) * 0.14, -0.28)
+		back.material_override = wood
+		root.add_child(back)
+	for sx in [-0.8, 0.8]:
+		var leg := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.08, 0.5, 0.65)
+		leg.mesh = mesh
+		leg.position = Vector3(sx, 0.25, 0.05)
+		leg.material_override = metal
+		root.add_child(leg)
+	add_child(root)
+
+func _spawn_lamp(at: Vector3, tall: bool) -> void:
+	var height := 7.0 if tall else 4.5
+	var pole := MeshInstance3D.new()
+	var pole_mesh := CylinderMesh.new()
+	pole_mesh.top_radius = 0.07
+	pole_mesh.bottom_radius = 0.11
+	pole_mesh.height = height
+	pole.mesh = pole_mesh
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color(0.25, 0.27, 0.28)
+	pole.material_override = metal
+	pole.position = at + Vector3(0, height * 0.5, 0)
+	add_child(pole)
+	var head := MeshInstance3D.new()
+	var head_mesh := BoxMesh.new()
+	head_mesh.size = Vector3(0.7, 0.14, 0.3)
+	head.mesh = head_mesh
+	var light_mat := StandardMaterial3D.new()
+	light_mat.albedo_color = Color(0.88, 0.84, 0.68)
+	light_mat.emission_enabled = true
+	light_mat.emission = Color(0.35, 0.29, 0.16)
+	head.material_override = light_mat
+	head.position = at + Vector3(0, height + 0.02, 0)
+	add_child(head)
+
+func _spawn_plaza_trees() -> void:
+	var positions: Array[Vector3] = []
+	for s in [-1.0, 1.0]:
+		for d in [9.5, 18.0]:
+			positions.append(Vector3(s * 3.4, 0, d))
+			positions.append(Vector3(s * 3.4, 0, -d))
+			positions.append(Vector3(d, 0, s * 3.4))
+			positions.append(Vector3(-d, 0, s * 3.4))
+	for p in [Vector3(-13,0,-12), Vector3(14,0,-12), Vector3(-14,0,13), Vector3(13,0,14), Vector3(-18.8,0,-18.8), Vector3(18.8,0,-18.8), Vector3(-18.8,0,18.8), Vector3(18.8,0,18.8), Vector3(-17,0,-8), Vector3(17,0,8), Vector3(-8,0,-17), Vector3(8,0,17), Vector3(-7,0,-7), Vector3(7,0,-7), Vector3(-7,0,7), Vector3(7,0,7), Vector3(-10.5,0,1.2), Vector3(10.5,0,-1.2)]:
+		positions.append(p)
+	var tree_files := ["arbol.glb", "sauce.glb", "pino.glb", "palmera.glb", "abanico.glb"]
+	for i in range(positions.size()):
+		var file_name: String = tree_files[i % tree_files.size()]
+		var scene := _load_glb("res://assets/arboles/" + file_name)
+		if scene:
+			var tree := scene.instantiate()
+			tree.position = positions[i]
+			tree.scale = Vector3.ONE * (0.8 if i % 3 == 0 else 0.95)
+			add_child(tree)
+			_add_tree_trunk_collision(tree, file_name)
+	# Árboles de borde para enmarcar el barrio sin invadir los caminos.
+	for i in range(16):
+		var angle := TAU * float(i) / 16.0
+		var file_name: String = tree_files[(i + 2) % tree_files.size()]
+		var scene := _load_glb("res://assets/arboles/" + file_name)
+		if scene:
+			var tree := scene.instantiate()
+			tree.position = Vector3(cos(angle) * 52.0, 0, sin(angle) * 52.0)
+			tree.scale = Vector3.ONE * 1.15
+			add_child(tree)
+			_add_tree_trunk_collision(tree, file_name)
+
+
 func _river_center_x(z: float) -> float:
 	return -75.0 + 35.0 * sin(z * 0.012)
 
