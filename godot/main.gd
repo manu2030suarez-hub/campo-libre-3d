@@ -9,6 +9,8 @@ const CHARACTER_PATHS = [
 
 var player: CharacterBody3D
 var camera_pivot: Node3D
+var game_camera: Camera3D
+var camera_spring_arm: SpringArm3D
 var joystick := Vector2.ZERO
 var touch_look_id := -1
 var last_look := Vector2.ZERO
@@ -223,6 +225,7 @@ func _build_player() -> void:
 	var visual := Node3D.new()
 	visual.name = "Visual"
 	player.add_child(visual)
+	player.visual_root = visual
 	var loaded_character: PackedScene
 	for path in CHARACTER_PATHS:
 		if ResourceLoader.exists(path):
@@ -232,6 +235,7 @@ func _build_player() -> void:
 	if loaded_character:
 		var model := loaded_character.instantiate()
 		model.scale = Vector3.ONE
+		model.rotation.y = PI # Imported avatar faces +Z; Godot forward is -Z.
 		visual.add_child(model)
 	else:
 		_add_placeholder_player(visual)
@@ -246,13 +250,23 @@ func _build_player() -> void:
 		visual.add_child(weapon)
 
 	camera_pivot = Node3D.new()
-	camera_pivot.position = Vector3(0, 1.5, 0)
+	camera_pivot.position = Vector3(0, 1.55, 0)
 	player.add_child(camera_pivot)
-	var camera := Camera3D.new()
-	camera.position = Vector3(0, 1.0, 5.0)
-	camera.rotation_degrees.x = -10
-	camera.current = true
-	camera_pivot.add_child(camera)
+
+	camera_spring_arm = SpringArm3D.new()
+	camera_spring_arm.name = "CameraSpringArm"
+	camera_spring_arm.position = Vector3(0.75, 0.18, 0.0)
+	camera_spring_arm.spring_length = 3.8
+	camera_spring_arm.margin = 0.15
+	camera_spring_arm.collision_mask = 1
+	camera_spring_arm.rotation_degrees.x = -7.0
+	camera_pivot.add_child(camera_spring_arm)
+
+	game_camera = Camera3D.new()
+	game_camera.name = "ThirdPersonCamera"
+	game_camera.fov = 58.0
+	game_camera.current = true
+	camera_spring_arm.add_child(game_camera)
 
 func _add_placeholder_player(parent: Node3D) -> void:
 	var body := MeshInstance3D.new()
@@ -366,7 +380,8 @@ func _on_joystick_input(event: InputEvent) -> void:
 
 func _joystick_vector(point: Vector2) -> Vector2:
 	var center := Vector2(80, 80)
-	return ((point - center) / 58.0).limit_length(1.0)
+	var v := ((point - center) / 58.0).limit_length(1.0)
+	return Vector2(v.x, -v.y)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -390,7 +405,7 @@ func _shoot() -> void:
 	ammo -= 1
 	if player:
 		player.play_action(["shoot"])
-	var camera := camera_pivot.get_child(0) as Camera3D
+	var camera := game_camera
 	if camera:
 		var origin := camera.global_position
 		var finish := origin - camera.global_transform.basis.z * 120.0
@@ -409,5 +424,13 @@ func _process(delta: float) -> void:
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	if player:
 		player.mobile_direction = joystick
+	if game_camera and player:
+		var target_fov := 58.0
+		if player.aim_pressed:
+			target_fov = 43.0
+		elif player.run_pressed and player.mobile_direction.length() > 0.08:
+			target_fov = 62.0
+		game_camera.fov = lerpf(game_camera.fov, target_fov, 1.0 - exp(-delta * 7.0))
+	if player:
 		if status_label:
 			status_label.text = "CAMPO LIBRE 3D · MUNICIÓN: %d/30" % ammo
