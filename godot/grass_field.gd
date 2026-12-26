@@ -1,9 +1,9 @@
 extends Node3D
 
-@export var radius: float = 36.0
-@export var cell_size: float = 1.0
-@export var density: float = 0.62
-@export var max_instances: int = 3000
+@export var radius: float = 34.0
+@export var cell_size: float = 0.9
+@export var density: float = 0.64
+@export var max_instances: int = 2800
 @export var update_interval: float = 0.8
 
 var target: Node3D
@@ -61,28 +61,37 @@ func _create_multimesh() -> void:
 		push_warning("No se encontró grass_tuft_alpha.svg")
 		return
 
+	# Briznas finas y curvas en cuatro planos cruzados: evita el aspecto de cono/bloque.
 	var vertices := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for angle in [0.0, 1.0471976, 2.0943951]:
+	for blade_index in range(4):
+		var angle := float(blade_index) * PI * 0.25
+		var width := 0.072 + float(blade_index % 2) * 0.018
+		var height := 0.34 + float((blade_index * 3) % 4) * 0.045
 		var base := vertices.size()
-		var corners := [
-			Vector3(-0.30, 0.0, 0.0),
-			Vector3(0.30, 0.0, 0.0),
-			Vector3(0.20, 0.62, 0.0),
-			Vector3(-0.20, 0.62, 0.0)
+		var blade_points := [
+			Vector3(-width, 0.0, 0.0),
+			Vector3(width, 0.0, 0.0),
+			Vector3(width * 0.58, height * 0.58, 0.025),
+			Vector3(width * 0.06, height, 0.11),
+			Vector3(-width * 0.06, height, 0.11),
+			Vector3(-width * 0.58, height * 0.58, 0.025)
 		]
-		for corner in corners:
-			vertices.append(corner.rotated(Vector3.UP, angle))
-			normals.append(Vector3.UP)
+		for point in blade_points:
+			vertices.append(point.rotated(Vector3.UP, angle))
+			normals.append(Vector3(0.0, 0.0, 1.0).rotated(Vector3.UP, angle))
 		uvs.append_array(PackedVector2Array([
-			Vector2(0, 0), Vector2(1, 0),
-			Vector2(1, 1), Vector2(0, 1)
+			Vector2(0.0, 0.0), Vector2(1.0, 0.0),
+			Vector2(0.78, 0.58), Vector2(0.54, 1.0),
+			Vector2(0.46, 1.0), Vector2(0.22, 0.58)
 		]))
 		indices.append_array(PackedInt32Array([
 			base, base + 1, base + 2,
-			base, base + 2, base + 3
+			base, base + 2, base + 5,
+			base + 5, base + 2, base + 3,
+			base + 5, base + 3, base + 4
 		]))
 
 	var arrays := []
@@ -97,20 +106,24 @@ func _create_multimesh() -> void:
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
-render_mode cull_disabled, depth_prepass_alpha;
+render_mode cull_disabled, depth_prepass_alpha, diffuse_burley, specular_schlick_ggx;
 uniform sampler2D grass_texture : source_color, filter_linear_mipmap, repeat_disable;
 void vertex() {
 	float phase = INSTANCE_CUSTOM.r * 6.28318;
-	float sway = sin(TIME * 1.45 + phase + MODEL_MATRIX[3].x * 0.31 + MODEL_MATRIX[3].z * 0.27) * 0.055;
-	VERTEX.x += sway * UV.y;
+	float height_mask = clamp(UV.y, 0.0, 1.0);
+	float sway = sin(TIME * 1.15 + phase + MODEL_MATRIX[3].x * 0.31 + MODEL_MATRIX[3].z * 0.27) * 0.032;
+	VERTEX.x += sway * height_mask;
+	VERTEX.z += sway * 0.28 * height_mask;
 }
 void fragment() {
 	vec4 blade = texture(grass_texture, UV);
-	float base_shade = mix(0.58, 1.0, smoothstep(0.0, 0.38, UV.y));
-	ALBEDO = COLOR.rgb * blade.rgb * base_shade;
+	float root_shadow = mix(0.42, 1.0, smoothstep(0.03, 0.52, UV.y));
+	float tip_variation = 0.94 + 0.06 * sin(UV.y * 8.0 + INSTANCE_CUSTOM.r * 6.28318);
+	ALBEDO = COLOR.rgb * blade.rgb * root_shadow * tip_variation;
 	ALPHA = blade.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.48;
-	ROUGHNESS = 1.0;
+	ALPHA_SCISSOR_THRESHOLD = 0.42;
+	ROUGHNESS = 0.96;
+	METALLIC = 0.0;
 }
 """
 	var material := ShaderMaterial.new()
@@ -157,6 +170,11 @@ func _rebuild() -> void:
 			var distance := point.distance_to(center)
 			if distance > radius:
 				continue
+			# Dos escalas: briznas densas cerca del jugador y cobertura más corta y rala al borde.
+			var radial := distance / radius
+			var local_density := lerpf(density, 0.12, smoothstep(0.42, 1.0, radial))
+			if _hash_cell(gx, gz, 8) > local_density:
+				continue
 
 			var x := point.x
 			var z := point.y
@@ -170,15 +188,18 @@ func _rebuild() -> void:
 			if _blocked(point):
 				continue
 
-			var fade := clampf(1.0 - distance / radius, 0.0, 1.0)
-			var scale := (0.62 + _hash_cell(gx, gz, 4) * 0.72) * (0.25 + fade * 0.75)
+			var fade := 1.0 - smoothstep(0.68, 1.0, radial)
+			var near_scale := 0.52 + _hash_cell(gx, gz, 4) * 0.42
+			var far_scale := 0.24 + _hash_cell(gx, gz, 9) * 0.20
+			var scale := lerpf(near_scale, far_scale, smoothstep(0.38, 0.92, radial)) * (0.10 + fade * 0.90)
 			var rotation := _hash_cell(gx, gz, 5) * TAU
 			var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3.ONE * scale)
 			mm.set_instance_transform(count, Transform3D(basis, Vector3(x, -0.17, z)))
 
-			var dry := _hash_cell(gx, gz, 6)
-			var tint := Color(0.34, 0.43, 0.17).lerp(Color(0.72, 0.64, 0.30), dry * 0.72)
-			mm.set_instance_color(count, tint)
+			var variation := _hash_cell(gx, gz, 6)
+			var olive := Color(0.20, 0.31, 0.13).lerp(Color(0.39, 0.46, 0.21), variation * 0.58)
+			var edge_tint := olive.lerp(Color(0.35, 0.37, 0.25), smoothstep(0.55, 1.0, radial))
+			mm.set_instance_color(count, edge_tint)
 			mm.set_instance_custom_data(count, Color(_hash_cell(gx, gz, 7), 0, 0, 1))
 			count += 1
 
