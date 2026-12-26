@@ -178,7 +178,7 @@ void fragment() {
 
 	vec3 color = mix(green, dry, dry_mask);
 	color = mix(color, rock, max(stone_mask, path_mask * 0.92));
-	float grain = 0.90 + micro * 0.17;
+	float grain = 0.86 + micro * 0.10 + fine_grain * 0.075 + compact_grit * 0.045;
 	color *= grain;
 	ALBEDO = color;
 
