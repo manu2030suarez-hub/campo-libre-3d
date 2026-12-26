@@ -68,12 +68,21 @@ void sky() {
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.62, 0.72, 0.78)
 	env.ambient_light_energy = 0.8
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.68, 0.76, 0.79)
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.0012
+	env.fog_sky_affect = 0.45
 	world_env.environment = env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	sun.light_energy = 1.35
+	sun.light_energy = 1.15
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 90.0
+	sun.light_color = Color(1.0, 0.96, 0.88)
 	add_child(sun)
 
 	var ground := StaticBody3D.new()
@@ -109,9 +118,11 @@ void sky() {
 	mesh.mesh = ground_mesh
 	var ground_shader := Shader.new()
 	ground_shader.code = """
-shader_type spatial;
+	shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
-varying vec2 ground_pos;
+varying vec3 world_pos;
+varying vec3 world_n;
+
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
@@ -124,40 +135,68 @@ float noise21(vec2 p) {
 	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
 		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += noise21(p) * a;
+		p *= 2.03;
+		a *= 0.5;
+	}
+	return v;
+}
 float patches(vec2 p) {
 	return sin(p.x * 0.045 + sin(p.y * 0.031) * 2.0)
 		+ sin(p.y * 0.052 + sin(p.x * 0.027) * 2.0);
 }
 void vertex() {
-	ground_pos = VERTEX.xz;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_n = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 void fragment() {
-	vec2 p = ground_pos;
-	float broad = patches(p);
-	float fine = noise21(p * 0.42) * 0.55 + noise21(p * 1.7) * 0.30 + noise21(p * 6.0) * 0.15;
-	float grain = (fine - 0.5) * 0.9;
-	float gold_mix = smoothstep(-0.3, 0.7, broad + grain);
-	float path = 1.0 - smoothstep(1.2, 3.4, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0) + grain * 2.0);
-	float bare = smoothstep(1.0, 1.7, patches(p * 2.3 + vec2(40.0, -17.0)) + grain);
-	vec3 green_a = vec3(0.30, 0.33, 0.16);
-	vec3 green_b = vec3(0.48, 0.49, 0.28);
-	vec3 gold_a = vec3(0.49, 0.40, 0.16);
-	vec3 gold_b = vec3(0.66, 0.57, 0.27);
-	vec3 dirt_a = vec3(0.40, 0.33, 0.23);
-	vec3 dirt_b = vec3(0.55, 0.46, 0.34);
-	vec3 green = mix(green_a, green_b, fine);
-	vec3 gold = mix(gold_a, gold_b, fine);
-	vec3 dirt = mix(dirt_a, dirt_b, fine);
-	vec3 color = mix(green, gold, gold_mix);
-	color = mix(color, dirt, max(path, bare));
-	float blade_streaks = noise21(p * vec2(1.8, 12.0));
-	color *= 0.88 + blade_streaks * 0.20;
-	float pebble = smoothstep(0.76, 0.88, noise21(p * 3.7));
-	color = mix(color, color * vec3(0.62, 0.59, 0.48), pebble * 0.22);
+	vec2 p = world_pos.xz;
+	float macro = fbm(p * 0.055);
+	float detail = fbm(p * 1.25);
+	float micro = noise21(p * 7.0);
+	float dry_mask = smoothstep(0.39, 0.68, macro + patches(p) * 0.11);
+	float stone_mask = smoothstep(0.70, 0.86, fbm(p * 0.19 + vec2(31.0, 9.0)));
+	float path_mask = 1.0 - smoothstep(1.1, 3.6, abs(p.x - sin(p.y * 0.03) * 14.0 - 4.0));
+
+	// Tres capas de detalle procedural con coordenadas del mundo (sin estirar UV).
+	vec3 green_base = mix(vec3(0.13, 0.29, 0.075), vec3(0.31, 0.43, 0.12), detail);
+	vec3 green_fine = mix(vec3(0.17, 0.31, 0.08), vec3(0.39, 0.48, 0.17), micro);
+	vec3 green = mix(green_base, green_fine, 0.38);
+
+	vec3 dry_base = mix(vec3(0.29, 0.28, 0.10), vec3(0.53, 0.43, 0.17), detail);
+	vec3 dry = mix(dry_base, vec3(0.64, 0.54, 0.27), micro * 0.32);
+
+	vec3 rock_base = mix(vec3(0.25, 0.23, 0.18), vec3(0.48, 0.42, 0.31), detail);
+	vec3 rock = mix(rock_base, vec3(0.58, 0.53, 0.42), micro * 0.24);
+
+	vec3 color = mix(green, dry, dry_mask);
+	color = mix(color, rock, max(stone_mask, path_mask * 0.92));
+	float grain = 0.90 + micro * 0.17;
+	color *= grain;
 	ALBEDO = color;
-	ROUGHNESS = 1.0;
+
+	// Rugosidad mate: césped, tierra seca y piedra compacta.
+	ROUGHNESS = mix(0.82, 0.92, dry_mask);
+	ROUGHNESS = mix(ROUGHNESS, 0.87, max(stone_mask, path_mask));
+	METALLIC = 0.0;
+
+	// Micro-relieve procedural económico para GL Compatibility.
+	float h = fbm(p * 2.4) * 0.025 + noise21(p * 9.0) * 0.006;
+	vec3 dx = dFdx(world_pos);
+	vec3 dy = dFdy(world_pos);
+	float hx = dFdx(h);
+	float hy = dFdy(h);
+	vec3 perturb = cross(dx + vec3(0.0, hx * 18.0, 0.0),
+		dy + vec3(0.0, hy * 18.0, 0.0));
+	if (length(perturb) > 0.0001) {
+		NORMAL = normalize(perturb);
+	}
 }
-"""
+
 	var ground_material := ShaderMaterial.new()
 	ground_material.shader = ground_shader
 	mesh.material_override = ground_material
@@ -442,6 +481,8 @@ func _spawn_plaza_trees() -> void:
 		if scene:
 			var tree := scene.instantiate()
 			tree.position = positions[i]
+			tree.add_to_group("arboles")
+			tree.set_meta("grass_clearance", 2.2)
 			tree.scale = Vector3.ONE * (0.8 if i % 3 == 0 else 0.95)
 			add_child(tree)
 			_add_tree_trunk_collision(tree, file_name)
@@ -453,6 +494,8 @@ func _spawn_plaza_trees() -> void:
 		if scene:
 			var tree := scene.instantiate()
 			tree.position = Vector3(cos(angle) * 52.0, 0, sin(angle) * 52.0)
+			tree.add_to_group("arboles")
+			tree.set_meta("grass_clearance", 2.6)
 			tree.scale = Vector3.ONE * 1.15
 			add_child(tree)
 			_add_tree_trunk_collision(tree, file_name)
@@ -620,104 +663,16 @@ func _grass_patch(x: float, z: float) -> float:
 	return sin(x * 0.045 + sin(z * 0.031) * 2.0) + sin(z * 0.052 + sin(x * 0.027) * 2.0)
 
 func _spawn_field_grass() -> void:
-	# Textura alfa de matas de hojas, equivalente a la textura Canvas del HTML.
-	var grass_texture := load("res://assets/textures/grass_tuft_alpha.svg") as Texture2D
-	if grass_texture == null:
-		push_warning("No se pudo cargar la textura original de matas de pasto.")
-		return
+	# El generador se inicializa diferido porque el jugador se crea después del mapa.
+	var grass_field := Node3D.new()
+	grass_field.name = "Pasto_Dinamico"
+	grass_field.set_script(load("res://godot/grass_field.gd"))
+	add_child(grass_field)
+	call_deferred("_initialize_grass_field", grass_field)
 
-	var blade_mesh := ArrayMesh.new()
-	var vertices := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
-	for angle in [0.0, 1.0471976, 2.0943951]:
-		var base := vertices.size()
-		var corners := [
-			Vector3(-0.35, 0.0, 0.0),
-			Vector3(0.35, 0.0, 0.0),
-			Vector3(0.35, 0.42, 0.0),
-			Vector3(-0.35, 0.42, 0.0)
-		]
-		for corner in corners:
-			vertices.append(corner.rotated(Vector3.UP, angle) + Vector3(0.0, 0.20, 0.0))
-			normals.append(Vector3.UP)
-		uvs.append_array(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]))
-		indices.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	blade_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	var grass_shader := Shader.new()
-	grass_shader.code = """
-shader_type spatial;
-render_mode cull_disabled, depth_prepass_alpha;
-uniform sampler2D grass_texture : source_color, filter_linear_mipmap, repeat_disable;
-void vertex() {
-	float phase = INSTANCE_CUSTOM.r * 6.28318;
-	float sway = sin(TIME * 1.7 + phase + MODEL_MATRIX[3].x * 0.6 + MODEL_MATRIX[3].z * 0.4) * 0.07;
-	VERTEX.x += sway * UV.y;
-}
-void fragment() {
-	vec4 blade = texture(grass_texture, UV);
-	ALBEDO = COLOR.rgb * blade.rgb;
-	ALPHA = blade.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.45;
-	ROUGHNESS = 1.0;
-}
-"""
-	var grass_material := ShaderMaterial.new()
-	grass_material.shader = grass_shader
-	grass_material.set_shader_parameter("grass_texture", grass_texture)
-	blade_mesh.surface_set_material(0, grass_material)
-
-	# Matas del campo alrededor de la plaza: misma celda, radio, hash y tonos del HTML.
-	var field_multi := MultiMesh.new()
-	field_multi.transform_format = MultiMesh.TRANSFORM_3D
-	field_multi.use_colors = true
-	field_multi.use_custom_data = true
-	field_multi.mesh = blade_mesh
-	field_multi.instance_count = 5200
-	var field_count := 0
-	var cell := 0.85
-	var half := 54
-	for i in range(-half, half):
-		for k in range(-half, half):
-			var x := (float(i) + _grass_hash(float(i), float(k), 1.0)) * cell
-			var z := (float(k) + _grass_hash(float(i), float(k), 2.0)) * cell
-			var far := Vector2(x, z).length() / (float(half) * cell)
-			if far > 1.0 or _grass_hash(float(i), float(k), 3.0) < 0.60:
-				continue
-			if (absf(x) < 34.0 and absf(z) < 34.0) or (absf(x) < 42.0 and z >= 34.0 and z < 104.0):
-				continue
-			var river_distance := absf(x - _river_center_x(z))
-			if river_distance < _river_half_width(z) + 11.0:
-				continue
-			var dirt_path := 1.0 - _grass_smooth(absf(x - sin(z * 0.03) * 14.0 - 4.0), 1.2, 3.4)
-			var dirt_patch := _grass_smooth(_grass_patch(x * 2.3 + 40.0, z * 2.3 - 17.0), 1.0, 1.7)
-			if maxf(dirt_path, dirt_patch) > 0.25:
-				continue
-			var fade := _grass_smooth(far, 0.7, 1.0)
-			var size := (0.45 + _grass_hash(float(i), float(k), 4.0) * 0.8) * (1.0 - fade)
-			var rotation := _grass_hash(float(i), float(k), 5.0) * TAU
-			var basis := Basis().rotated(Vector3.UP, rotation).scaled(Vector3.ONE * size)
-			field_multi.set_instance_transform(field_count, Transform3D(basis, Vector3(x, -0.17, z)))
-			var gold_mix := _grass_smooth(_grass_patch(x, z), -0.3, 0.7)
-			var gold := gold_mix > _grass_hash(float(i), float(k), 6.0)
-			field_multi.set_instance_color(field_count, Color(0.70, 0.60, 0.27) if gold else Color(0.40, 0.44, 0.18))
-			field_multi.set_instance_custom_data(field_count, Color(_grass_hash(float(i), float(k), 7.0), 0.0, 0.0, 1.0))
-			field_count += 1
-	field_multi.visible_instance_count = field_count
-	var field_instance := MultiMeshInstance3D.new()
-	field_instance.name = "Pasto_Texturizado_Campo_5200"
-	field_instance.multimesh = field_multi
-	add_child(field_instance)
-
-	# Se eliminó el pasto generado de los cuatro canteros de la plaza.
+func _initialize_grass_field(grass_field: Node3D) -> void:
+	if is_instance_valid(grass_field) and player != null:
+		grass_field.call("initialize", player)
 
 func _add_tree_trunk_collision(tree: Node3D, tree_type: String) -> void:
 	var body := StaticBody3D.new()
