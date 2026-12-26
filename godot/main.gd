@@ -489,14 +489,14 @@ func _input(event: InputEvent) -> void:
 					"jump":
 						player.jump_requested = true
 					"crouch":
-						var crouch_value := not player.crouch_pressed
+						var crouch_value: bool = not player.crouch_pressed
 						player.crouch_pressed = crouch_value
 						if crouch_value:
 							player.prone_pressed = false
 						(action_buttons["crouch"] as Button).button_pressed = crouch_value
 						(action_buttons["prone"] as Button).button_pressed = false
 					"prone":
-						var prone_value := not player.prone_pressed
+						var prone_value: bool = not player.prone_pressed
 						player.prone_pressed = prone_value
 						if prone_value:
 							player.crouch_pressed = false
@@ -510,7 +510,7 @@ func _input(event: InputEvent) -> void:
 				return
 			if joystick_pad and joystick_pad.get_global_rect().has_point(event.position):
 				joystick_touch_id = touch_id
-				var local_point := joystick_pad.get_global_transform().affine_inverse() * event.position
+				var local_point: Vector2 = joystick_pad.get_global_transform().affine_inverse() * event.position
 				joystick = _joystick_vector(local_point)
 				return
 			var viewport_size := get_viewport().get_visible_rect().size
