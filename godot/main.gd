@@ -78,20 +78,42 @@ void sky() {
 
 	var ground := StaticBody3D.new()
 	ground.name = "Suelo"
+	var ground_mesh := ArrayMesh.new()
+	var ground_vertices := PackedVector3Array()
+	var ground_uvs := PackedVector2Array()
+	var ground_normals := PackedVector3Array()
+	var ground_indices := PackedInt32Array()
+	var ground_segments := 130
+	var ground_step := 260.0 / float(ground_segments)
+	for iz in range(ground_segments + 1):
+		var z := -130.0 + float(iz) * ground_step
+		for ix in range(ground_segments + 1):
+			var x := -130.0 + float(ix) * ground_step
+			ground_vertices.append(Vector3(x, _river_channel_height(x, z), z))
+			ground_uvs.append(Vector2(float(ix) / 8.0, float(iz) / 8.0))
+			ground_normals.append(Vector3.UP)
+			if ix < ground_segments and iz < ground_segments:
+				var a := iz * (ground_segments + 1) + ix
+				var b := a + 1
+				var c := a + ground_segments + 1
+				var d := c + 1
+				ground_indices.append_array(PackedInt32Array([a, c, b, b, c, d]))
+	var ground_arrays := []
+	ground_arrays.resize(Mesh.ARRAY_MAX)
+	ground_arrays[Mesh.ARRAY_VERTEX] = ground_vertices
+	ground_arrays[Mesh.ARRAY_TEX_UV] = ground_uvs
+	ground_arrays[Mesh.ARRAY_NORMAL] = ground_normals
+	ground_arrays[Mesh.ARRAY_INDEX] = ground_indices
+	ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ground_arrays)
 	var mesh := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(260, 260)
-	mesh.mesh = plane
+	mesh.mesh = ground_mesh
 	var grass := StandardMaterial3D.new()
 	grass.albedo_color = Color(0.22, 0.36, 0.16)
 	grass.roughness = 1.0
 	mesh.material_override = grass
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(260, 0.5, 260)
-	collision.shape = shape
-	collision.position.y = -0.25
+	collision.shape = ground_mesh.create_trimesh_shape()
 	ground.add_child(collision)
 	add_child(ground)
 
