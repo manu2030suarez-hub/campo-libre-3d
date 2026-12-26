@@ -251,7 +251,7 @@ func _build_player() -> void:
 	camera_spring_arm = SpringArm3D.new()
 	camera_spring_arm.name = "CameraSpringArm"
 	camera_spring_arm.position = Vector3(0.62, 0.08, 0.0)
-	camera_spring_arm.spring_length = 2.85
+	camera_spring_arm.spring_length = 3.35
 	camera_spring_arm.margin = 0.12
 	camera_spring_arm.collision_mask = 1
 	camera_spring_arm.rotation_degrees.x = 4.5
@@ -261,7 +261,7 @@ func _build_player() -> void:
 	game_camera.name = "ThirdPersonCamera"
 	game_camera.position = Vector3.ZERO
 	game_camera.fov = 55.0
-	game_camera.h_offset = 0.0
+	game_camera.h_offset = 0.24
 	game_camera.v_offset = -0.08
 	game_camera.current = true
 	camera_spring_arm.add_child(game_camera)
@@ -285,6 +285,7 @@ func _attach_weapon_to_hand(visual: Node3D) -> void:
 		return
 	weapon.name = "AK47"
 	weapon.scale = Vector3.ONE * 0.45
+	weapon.process_mode = Node.PROCESS_MODE_INHERIT
 
 	var skeleton := _find_skeleton(visual)
 	if skeleton:
@@ -310,6 +311,7 @@ func _attach_weapon_to_hand(visual: Node3D) -> void:
 			hand_attachment.add_child(weapon)
 			weapon.position = Vector3(0.035, 0.015, -0.045)
 			weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+			_force_weapon_visible(weapon)
 		else:
 			push_warning("No se encontró hueso de mano derecha. Se usa marcador provisional; revisá el listado de huesos impreso arriba.")
 			var hand_marker := Marker3D.new()
@@ -319,11 +321,19 @@ func _attach_weapon_to_hand(visual: Node3D) -> void:
 			hand_marker.add_child(weapon)
 			weapon.position = Vector3.ZERO
 			weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+			_force_weapon_visible(weapon)
 	else:
 		push_warning("El personaje GLB no contiene Skeleton3D; no se pudo anclar el AK47 a la mano.")
 		visual.add_child(weapon)
 		weapon.position = Vector3(0.32, 1.18, -0.20)
 		weapon.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		_force_weapon_visible(weapon)
+
+func _force_weapon_visible(node: Node) -> void:
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).visible = true
+	for child in node.get_children():
+		_force_weapon_visible(child)
 
 func _style_round_button(button: Button, diameter: float, font_size: int = 12) -> void:
 	button.custom_minimum_size = Vector2(diameter, diameter)
