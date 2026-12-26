@@ -69,8 +69,8 @@ jobs:
 
       - name: Verify diagnostic APK exists
         run: |
-          test -s build/CampoLibre3D-Emulator.apk
-          ls -lh build/CampoLibre3D-Emulator.apk
+          test -s "build/Android Emulator/CampoLibre3D-Emulator.apk"
+          ls -lh "build/Android Emulator/CampoLibre3D-Emulator.apk"
 
       - name: Boot emulator, install app, and capture startup
         uses: reactivecircus/android-emulator-runner@v2
@@ -83,7 +83,7 @@ jobs:
           disable-animations: true
           script: |
             set -euxo pipefail
-            adb install -r build/CampoLibre3D-Emulator.apk
+            adb install -r "build/Android Emulator/CampoLibre3D-Emulator.apk"
             adb shell monkey -p com.manusuarez.campolibre3d 1
             sleep 35
             adb shell pidof com.manusuarez.campolibre3d > build/app-pid.txt
