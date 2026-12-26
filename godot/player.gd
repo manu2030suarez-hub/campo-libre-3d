@@ -5,6 +5,7 @@ extends CharacterBody3D
 @export var crouch_speed := 2.0
 @export var crawl_speed := 1.15
 @export var jump_velocity := 5.0
+
 var mobile_direction := Vector2.ZERO
 var jump_requested := false
 var run_pressed := false
@@ -16,11 +17,24 @@ var animation_player: AnimationPlayer
 var current_animation := ""
 
 func _ready() -> void:
+	# The GLB visual is attached immediately after this CharacterBody enters
+	# the tree. Defer discovery so the imported AnimationPlayer already exists.
+	call_deferred("_refresh_animation_player")
+
+func _refresh_animation_player() -> void:
+	animation_player = null
 	_find_animation_player(self)
+	if animation_player:
+		if not animation_player.animation_finished.is_connected(_on_animation_finished):
+			animation_player.animation_finished.connect(_on_animation_finished)
+		_play(["idle"], true)
+	else:
+		push_warning("No se encontró AnimationPlayer dentro del personaje GLB.")
 
 func _find_animation_player(node: Node) -> void:
 	if node is AnimationPlayer and animation_player == null:
-		animation_player = node
+		animation_player = node as AnimationPlayer
+		return
 	for child in node.get_children():
 		_find_animation_player(child)
 
@@ -34,55 +48,67 @@ func _find_animation(names: Array[String]) -> String:
 				return candidate
 	for wanted in names:
 		for candidate in available:
-			if candidate.to_lower().contains(wanted.to_lower()):
+			if candidate.to_lower().ends_with("/" + wanted.to_lower()):
 				return candidate
 	return ""
 
-func _play(names: Array[String], looping := true) -> void:
+func _play(names: Array[String], looping := true, playback_speed := 1.0) -> void:
 	if animation_player == null:
 		return
 	var chosen := _find_animation(names)
-	if chosen.is_empty() or chosen == current_animation:
+	if chosen.is_empty():
 		return
-	current_animation = chosen
-	animation_player.play(chosen)
-	animation_player.speed_scale = 1.0
+	if chosen == current_animation and animation_player.is_playing():
+		animation_player.speed_scale = playback_speed
+		return
 	var anim := animation_player.get_animation(chosen)
-	if anim and not looping:
-		animation_player.play(chosen)
-		animation_player.animation_finished.connect(_on_animation_finished, CONNECT_ONE_SHOT)
+	if anim:
+		anim.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
+	current_animation = chosen
+	animation_player.speed_scale = playback_speed
+	animation_player.play(chosen, 0.18)
 
-func _on_animation_finished(_name: StringName) -> void:
-	current_animation = ""
+func play_action(animation_names: Array[String]) -> void:
+	_play(animation_names, false, 1.0)
 
-func _update_animation(moving: bool, airborne: bool) -> void:
+func _on_animation_finished(animation_name: StringName) -> void:
+	if String(animation_name) == current_animation:
+		current_animation = ""
+
+func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) -> void:
 	if airborne:
-		_play(["jump", "fall", "air", "run"], false)
+		_play(["jump"], false, 1.0)
 	elif prone_pressed:
 		if aim_pressed:
-			_play(["crawl_gun_idle", "crawl_gun_forward", "prone_aim", "crawl_gun"], true)
+			if moving:
+				_play(["crawl_gun_backward"] if moving_backwards else ["crawl_gun_forward"], true, 0.9)
+			else:
+				_play(["crawl_gun_forward"], true, 0.0)
 		elif moving:
-			_play(["crawl_forward", "crawl"], true)
+			_play(["crawl_backward"] if moving_backwards else ["crawl_forward"], true, 0.85)
 		else:
-			_play(["crawl_forward", "crawl"], true)
+			_play(["crawl_forward"], true, 0.0)
 	elif crouch_pressed:
 		if aim_pressed:
-			if moving:
-				_play(["crouch_gun_walk", "crouch_gun_back"], true)
+			if moving and moving_backwards:
+				_play(["crouch_gun_back"], true, 0.9)
+			elif moving:
+				_play(["crouch_gun_walk"], true, 0.9)
 			else:
-				_play(["crouch_gun_idle", "crouch_gun_walk"], true)
+				_play(["crouch_gun_idle"], true, 1.0)
 		elif moving:
-			_play(["crouch_walk", "crouch_idle"], true)
+			_play(["crouch_walk"], true, 0.9)
 		else:
-			_play(["crouch_idle", "crouch_walk"], true)
+			_play(["crouch_idle"], true, 1.0)
 	elif run_pressed and moving:
-		_play(["run"], true)
-	elif moving and aim_pressed:
-		_play(["aim_walk", "walk_aim", "walk"], true)
+		_play(["run"], true, 1.18)
+	elif aim_pressed:
+		# The source avatar has an aim pose, but no standing aim-walk clip.
+		_play(["aim"], true, 0.0)
 	elif moving:
-		_play(["walk", "run"], true)
+		_play(["walk"], true, 1.0)
 	else:
-		_play(["idle"], true)
+		_play(["idle"], true, 1.0)
 
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
@@ -91,12 +117,13 @@ func _physics_process(delta: float) -> void:
 		velocity.y = jump_velocity
 		crouch_pressed = false
 		prone_pressed = false
-	jump_requested = false
 
+	jump_requested = false
 	var input_dir := mobile_direction
 	if input_dir.length() < 0.05:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var moving := input_dir.length() > 0.08
+	var moving_backwards := input_dir.y > 0.15
 	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	var speed := walk_speed
 	if prone_pressed:
@@ -105,11 +132,13 @@ func _physics_process(delta: float) -> void:
 		speed = crouch_speed
 	elif run_pressed or Input.is_key_pressed(KEY_SHIFT):
 		speed = run_speed
+
 	if direction != Vector3.ZERO:
 		velocity.x = direction.x * speed
 		velocity.z = direction.z * speed
 	else:
-		velocity.x = move_toward(velocity.x, 0, speed * 7.0 * delta)
-		velocity.z = move_toward(velocity.z, 0, speed * 7.0 * delta)
-	_update_animation(moving, not is_on_floor())
+		velocity.x = move_toward(velocity.x, 0.0, speed * 7.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, speed * 7.0 * delta)
+
 	move_and_slide()
+	_update_animation(moving, not is_on_floor(), moving_backwards)
