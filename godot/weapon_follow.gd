@@ -37,8 +37,23 @@ func _pose_upper_body(delta: float) -> void:
 		if index >= 0:
 			skeleton.set_bone_pose_rotation(index, _shoot_animation.rotation_track_interpolate(track, _time))
 
+## Arma cruzada en la espalda, siguiendo el torso.
+func _carry_on_back() -> void:
+	var chest := _bone("mixamorigSpine2")
+	var up := (_bone("mixamorigNeck") - _bone("mixamorigSpine")).normalized()
+	var right := body.global_transform.basis.x.normalized()
+	var back := right.cross(up).normalized()
+	var barrel := (up * 0.8 - right * 0.6).normalized()
+	var x := -barrel
+	var z := (back - x * back.dot(x)).normalized()
+	var weapon_basis := Basis(x, z.cross(x), z).scaled(Vector3.ONE * SIZE)
+	global_transform = Transform3D(weapon_basis, chest + back * 0.2 - weapon_basis * Vector3(0.0, 0.2, 0.0))
+
 func _process(delta: float) -> void:
 	if skeleton == null or body == null:
+		return
+	if player != null and (not player.armed or player.swimming or player.vaulting):
+		_carry_on_back()
 		return
 	var firing: bool = player != null and player.fire_timer > 0.0
 	# Agachado y arrastrándose ya tienen animaciones propias con arma.
