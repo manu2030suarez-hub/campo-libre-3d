@@ -79,7 +79,7 @@ void sky() {
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
 	sun.light_energy = 1.15
-	sun.shadow_enabled = true
+	sun.shadow_enabled = false # Apagada: trababa el juego en el Galaxy A10.
 	sun.directional_shadow_max_distance = 90.0
 	sun.light_color = Color(1.0, 0.96, 0.88)
 	add_child(sun)
@@ -158,6 +158,7 @@ void fragment() {
 	ground.add_child(mesh)
 	var collision := CollisionShape3D.new()
 	collision.shape = ground_mesh.create_trimesh_shape()
+	(collision.shape as ConcavePolygonShape3D).backface_collision = true # Sólido también desde arriba.
 	ground.add_child(collision)
 	# Colisión base plana de respaldo: evita que el jugador quede en el aire
 	# si el trimesh del terreno deformado no detecta correctamente el piso.
@@ -166,7 +167,7 @@ void fragment() {
 	var floor_shape := BoxShape3D.new()
 	floor_shape.size = Vector3(600.0, 1.0, 600.0)
 	floor_collision.shape = floor_shape
-	floor_collision.position.y = -0.5
+	floor_collision.position.y = -4.0 # Solo red de seguridad: el río tiene fondo.
 	ground.add_child(floor_collision)
 	add_child(ground)
 
@@ -178,6 +179,7 @@ void fragment() {
 func _spawn_map_assets() -> void:
 	_spawn_plaza_trees()
 	_spawn_river()
+	_spawn_village()
 	_spawn_field_grass()
 
 func _spawn_plaza_trees() -> void:
@@ -217,6 +219,24 @@ func _spawn_plaza_trees() -> void:
 			_add_tree_trunk_collision(tree, file_name)
 
 
+func _spawn_village() -> void:
+	var village := Node3D.new()
+	village.name = "Pueblo"
+	village.set_script(load("res://godot/village.gd"))
+	add_child(village)
+
+## Textura de ruido repetible, generada una vez: olas (mapa normal) o espuma.
+func _make_water_texture(as_normal: bool) -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.seed = 7 if as_normal else 19
+	noise.frequency = 0.03 if as_normal else 0.06
+	var image := noise.get_seamless_image(256, 256)
+	image.convert(Image.FORMAT_RGBA8)
+	if as_normal:
+		image.bump_map_to_normal_map(6.0)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
 func _river_center_x(z: float) -> float:
 	return -75.0 + 35.0 * sin(z * 0.012)
 
@@ -228,7 +248,7 @@ func _river_channel_height(x: float, z: float) -> float:
 	var distance := absf(x - _river_center_x(z))
 	var t := clampf((distance - half_width * 0.55) / (half_width * 0.45 + 2.5), 0.0, 1.0)
 	t = t * t * (3.0 - 2.0 * t)
-	return lerpf(-0.95, 0.0, t)
+	return lerpf(-2.4, 0.0, t)
 
 func _spawn_river() -> void:
 	# Cauce sinuoso basado en el río del HTML original, con orillas y agua animada.
@@ -259,37 +279,11 @@ func _spawn_river() -> void:
 	var water_mesh := ArrayMesh.new()
 	water_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, water_arrays)
 
-	var water_shader := Shader.new()
-	water_shader.code = """
-shader_type spatial;
-render_mode cull_disabled, blend_mix, depth_draw_opaque;
-void vertex() {
-	float a = sin(VERTEX.x * 1.36 + VERTEX.z * 1.02 + TIME * 1.6) * 0.035;
-	float b = sin(VERTEX.x * -1.45 + VERTEX.z * 2.52 + TIME * 2.2) * 0.025;
-	float c = sin(VERTEX.x * 0.14 - VERTEX.z * 0.68 + TIME * 1.1) * 0.030;
-	float d = sin(VERTEX.x * 5.1 - VERTEX.z * 1.5 + TIME * 3.1) * 0.012;
-	VERTEX.y += a + b + c + d;
-}
-void fragment() {
-	float edge = abs(UV.x - 0.5) * 2.0;
-	float wave_a = sin(UV.y * 19.0 + TIME * 1.7 + UV.x * 4.0);
-	float wave_b = sin(UV.y * 37.0 - TIME * 1.2 + UV.x * 8.0);
-	float glint = smoothstep(0.72, 0.98, wave_a * 0.5 + wave_b * 0.25 + 0.35);
-	vec3 deep = vec3(0.18, 0.20, 0.11);
-	vec3 shallow = vec3(0.45, 0.40, 0.22);
-	vec3 water_color = mix(deep, shallow, smoothstep(0.48, 0.96, edge));
-	float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(normalize(NORMAL), normalize(VIEW)), 0.0), 4.0);
-	water_color = mix(water_color, vec3(0.68, 0.80, 0.90), fresnel * 0.45);
-	water_color = mix(water_color, vec3(0.94, 0.97, 0.95), glint * 0.18);
-	float foam = smoothstep(0.84, 1.0, edge) * (0.35 + 0.35 * sin(UV.y * 31.0 + TIME * 1.6 + wave_a));
-	ALBEDO = mix(water_color, vec3(0.95, 0.97, 0.96), clamp(foam, 0.0, 0.65));
-	ALPHA = clamp(mix(0.42, 0.94, 1.0 - edge * 0.55) + fresnel * 0.18 + foam, 0.35, 1.0);
-	ROUGHNESS = 0.18;
-	METALLIC = 0.04;
-}
-"""
+	var water_shader := preload("res://godot/water.gdshader")
 	var water_material := ShaderMaterial.new()
 	water_material.shader = water_shader
+	water_material.set_shader_parameter("ripples", _make_water_texture(true))
+	water_material.set_shader_parameter("foam_noise", _make_water_texture(false))
 	var water_instance := MeshInstance3D.new()
 	water_instance.name = "Rio_Agua_Animada"
 	water_instance.mesh = water_mesh
@@ -677,6 +671,17 @@ func _build_hud() -> void:
 	caption.add_theme_font_size_override("font_size", 16)
 	panel.add_child(caption)
 
+	# Casilla del arma: tocar para guardarla en la espalda o sacarla.
+	var slot := Button.new()
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.toggle_mode = true
+	slot.button_pressed = true
+	slot.text = "AK47"
+	slot.add_theme_font_size_override("font_size", 22)
+	root.add_child(slot)
+	_anchor(slot, Control.PRESET_CENTER_BOTTOM, Vector2(0, -88), Vector2(150, 52))
+	action_buttons["weapon"] = slot
+
 	var hp := ProgressBar.new()
 	hp.show_percentage = false
 	hp.value = 100.0
@@ -768,11 +773,18 @@ func _input(event: InputEvent) -> void:
 						(action_buttons["crouch"] as Button).button_pressed = false
 					"aim":
 						player.aim_pressed = not player.aim_pressed
+						if player.aim_pressed:
+							player.armed = true
 						(action_buttons["aim"] as Button).button_pressed = player.aim_pressed
 					"fire", "fire2":
 						weapons.try_shoot()
 					"reload":
 						weapons.reload()
+					"weapon":
+						player.armed = not player.armed
+						if not player.armed:
+							player.aim_pressed = false
+							(action_buttons["aim"] as Button).button_pressed = false
 				return
 			if joystick_pad and joystick_pad.get_global_rect().has_point(event.position):
 				joystick_touch_id = touch_id
@@ -839,6 +851,8 @@ func _process(delta: float) -> void:
 			cloud.position.x += float(cloud.get_meta("cloud_speed")) * delta
 			if cloud.position.x > 115.0:
 				cloud.position.x = -115.0
+	if action_buttons.has("weapon"):
+		(action_buttons["weapon"] as Button).button_pressed = player.armed
 	# Disparo automático mientras se mantiene apretado.
 	for held in active_touch_actions.values():
 		if held == "fire" or held == "fire2":
