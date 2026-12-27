@@ -5,6 +5,7 @@ extends CharacterBody3D
 @export var crouch_speed := 2.0
 @export var crawl_speed := 1.15
 @export var jump_velocity := 5.4
+const MAX_STEP := 0.85
 var fall_gravity_multiplier := 1.55
 var terminal_fall_speed := 24.0
 
@@ -20,6 +21,15 @@ var current_animation := ""
 var visual_root: Node3D
 var camera_pivot: Node3D
 var fire_timer := 0.0 # Mayor que 0 mientras se dispara.
+var armed := true # false: el arma va en la espalda.
+var swimming := false
+var vaulting := false
+var _vault_t := 0.0
+var _vault_from := Vector3.ZERO
+var _vault_to := Vector3.ZERO
+var _vault_lift := 0.0
+const VAULT_TIME := 1.1
+const SWIM_HEIGHT := -1.34 # Altura de los pies al flotar.
 
 func _ready() -> void:
 	# The GLB visual is attached immediately after this CharacterBody enters
@@ -115,8 +125,127 @@ func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) -> 
 	else:
 		_play(["idle"], true, 1.0)
 
+## Busca un hueco abierto delante: algo bajo (alféizar) con paso libre encima.
+func try_vault() -> bool:
+	if visual_root == null or prone_pressed or swimming:
+		return false
+	var direction := -visual_root.global_transform.basis.z
+	direction.y = 0.0
+	direction = direction.normalized()
+	var space := get_world_3d().direct_space_state
+	var side := direction.cross(Vector3.UP) * 0.25
+	var sill := -1.0
+	var distance := 0.0
+	for height in [0.45, 0.65, 0.85, 1.05, 1.25, 1.45, 1.65, 1.85]:
+		var from: Vector3 = global_position + Vector3.UP * float(height)
+		var hit := _ray(space, from, from + direction * 1.3)
+		if not hit.is_empty() and (hit.collider as Node).is_in_group("casa_cuerpo"):
+			sill = height
+			distance = from.distance_to(hit.position)
+	if sill < 0.0:
+		return false
+	# Si está tapada o trancada, algo corta estos rayos y no se salta.
+	for height in [sill + 0.3, sill + 0.7]:
+		for offset in [-side, Vector3.ZERO, side]:
+			var from: Vector3 = global_position + Vector3.UP * height + offset
+			if not _ray(space, from, from + direction * (distance + 1.0)).is_empty():
+				return false
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.3
+	shape.height = 1.5
+	for beyond in [0.8, 1.1, 1.4]:
+		var point: Vector3 = global_position + direction * (distance + beyond)
+		var floor_hit := _ray(space, point + Vector3.UP * (sill + 0.3), point + Vector3.DOWN * 8.0)
+		if floor_hit.is_empty():
+			continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape
+		query.transform = Transform3D(Basis(), floor_hit.position + Vector3.UP * 0.85)
+		query.exclude = [get_rid()]
+		if space.intersect_shape(query, 1).is_empty():
+			vaulting = true
+			_vault_t = 0.0
+			_vault_from = global_position
+			_vault_to = floor_hit.position + Vector3.UP * 0.02
+			_vault_lift = maxf(0.0, sill - 0.6)
+			crouch_pressed = false
+			velocity = Vector3.ZERO
+			current_animation = ""
+			var length := 1.8
+			var clip := _find_animation(["vault"])
+			if not clip.is_empty():
+				length = animation_player.get_animation(clip).length
+			_play(["vault"], false, length / VAULT_TIME)
+			return true
+	return false
+
+func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = [get_rid()]
+	return space.intersect_ray(query)
+
+func _update_vault(delta: float) -> void:
+	var arm := camera_pivot.get_child(0) as SpringArm3D
+	arm.collision_mask = 0 # La cámara acompaña el salto sin chocar con la pared.
+	_vault_t = minf(1.0, _vault_t + delta / VAULT_TIME)
+	var eased := smoothstep(0.1, 0.9, _vault_t)
+	var next := _vault_from.lerp(_vault_to, eased)
+	next.y += sin(_vault_t * PI) * _vault_lift
+	global_position = next
+	if _vault_t >= 1.0:
+		vaulting = false
+		current_animation = ""
+		arm.collision_mask = 1
+
+func _update_water() -> void:
+	var map := get_parent()
+	var p := global_position
+	var in_river: bool = map.has_method("_river_center_x") and absf(p.z) < 130.0 \
+		and absf(p.x - map._river_center_x(p.z)) < map._river_half_width(p.z)
+	swimming = in_river and map._river_channel_height(p.x, p.z) < -1.35 and p.y < (-0.7 if swimming else -1.0)
+	if visual_root:
+		visual_root.position.y = move_toward(visual_root.position.y, 0.8 if swimming else 0.0, 0.08)
+	if camera_pivot:
+		camera_pivot.position.y = move_toward(camera_pivot.position.y, 2.1 if swimming else 1.32, 0.04)
+
+## Sube escalones bajos caminando, sin tener que saltar.
+func _step_up(delta: float) -> void:
+	var motion := Vector3(velocity.x, 0.0, velocity.z) * delta
+	if not is_on_floor() or velocity.y > 0.0 or motion.length() < 0.001:
+		return
+	if not test_move(global_transform, motion):
+		return # No hay nada delante.
+	var hit := KinematicCollision3D.new()
+	var up := Vector3.UP * MAX_STEP
+	if test_move(global_transform, up, hit):
+		up = hit.get_travel() # Sube solo lo que permita la altura libre.
+	if up.y < 0.1:
+		return
+	var forward := motion.normalized() * maxf(motion.length(), 0.45)
+	var raised := global_transform.translated(up)
+	if test_move(raised, forward):
+		return # Es una pared, no un escalón.
+	if not test_move(raised.translated(forward), -up, hit):
+		return
+	var rise: float = up.y + hit.get_travel().y
+	if rise > 0.02 and hit.get_normal().y > 0.3:
+		global_position.y += rise + 0.02
+
 func _physics_process(delta: float) -> void:
-	if not is_on_floor():
+	if vaulting:
+		jump_requested = false
+		_update_vault(delta)
+		return
+	_update_water()
+	if jump_requested and not swimming and is_on_floor() and try_vault():
+		jump_requested = false
+		return
+	if swimming:
+		velocity.y = clampf((SWIM_HEIGHT - global_position.y) * 4.0, -3.0, 2.0)
+		jump_requested = false
+		crouch_pressed = false
+		prone_pressed = false
+	elif not is_on_floor():
 		var gravity_scale: float = 1.0 if velocity.y > 0.0 else fall_gravity_multiplier
 		velocity.y = maxf(velocity.y - gravity * gravity_scale * delta, -terminal_fall_speed)
 	elif jump_requested and not prone_pressed:
@@ -146,7 +275,9 @@ func _physics_process(delta: float) -> void:
 	if fire_timer > 0.0 and visual_root and camera_pivot:
 		visual_root.rotation.y = camera_pivot.rotation.y # Mira hacia donde dispara.
 	var speed := walk_speed
-	if prone_pressed:
+	if swimming:
+		speed = 2.4
+	elif prone_pressed:
 		speed = crawl_speed
 	elif crouch_pressed:
 		speed = crouch_speed
@@ -160,5 +291,10 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, speed * 7.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, speed * 7.0 * delta)
 
+	_step_up(delta)
 	move_and_slide()
-	_update_animation(moving, not is_on_floor(), moving_backwards)
+	if swimming:
+		# El modelo no trae animación de nado: se usa la de arrastrarse.
+		_play(["crawl_forward"], true, 1.1 if moving else 0.35)
+	else:
+		_update_animation(moving, not is_on_floor(), moving_backwards)
