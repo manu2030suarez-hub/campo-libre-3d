@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="Campo Libre 3D"
-run/main_scene="res://godot/Main.tscn"
+run/main_scene="res://godot/Loading.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [display]
