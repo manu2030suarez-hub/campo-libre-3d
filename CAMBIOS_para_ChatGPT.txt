@@ -1,0 +1,710 @@
+CAMPO LIBRE 3D - CAMBIOS PARA SUBIR A GITHUB
+
+Instrucciones:
+1. Repositorio: https://github.com/manu2030suarez-hub/campo-libre-3d
+2. Crear la rama "pueblo-casas" desde "claude-restaurada". No tocar "main" ni "claude-restaurada".
+3. Los modelos assets/casas/casa1..4.glb son binarios y NO están en este texto:
+   copiarlos desde CampoLibre3D_cambios.zip, reemplazando los de la rama nueva.
+   El zip trae también todos los demás archivos cambiados, completos.
+4. El parche de abajo sirve para los archivos de texto (o usar los del zip).
+5. Compilar la APK ARMv7 con GitHub Actions ejecutando "Android APK build" sobre la rama nueva.
+   Nota: los workflows automáticos no incluyen la rama "pueblo-casas".
+
+Resumen:
+- Pueblo de 6 casas GLB con colisión de malla (godot/village.gd).
+- Casas editadas: puerta en casa1 y casa2, escaleras más anchas en casa1 y casa2,
+  cortes en los muritos del frente, unos 9.000 triángulos por casa y 15 % más grandes.
+- Subida de escalones sin saltar (godot/player.gd).
+- Sombras del sol apagadas, agua nueva (godot/water.gdshader) y pantalla de carga (godot/loading.gd).
+- Agua en tonos apagados, fondo del río más profundo y nado; suelo sólido desde arriba.
+- Arma en la espalda con la casilla AK47 (godot/weapon_follow.gd, shooting.gd, main.gd).
+- Salto por ventanas abiertas con la animación "vault" (godot/player.gd).
+- Versión 0.1.6 (código 7).
+
+Pendiente: entrar caminando por el frente de casa1 y casa2, escalera de casa3, ventanas tapadas y salto por las ventanas de casa4.
+
+===== PARCHE (git apply) =====
+diff --git a/export_presets.cfg b/export_presets.cfg
+index f415fa7..aff27bc 100644
+--- a/export_presets.cfg
++++ b/export_presets.cfg
+@@ -24,8 +24,8 @@ architectures/armeabi-v7a=true
+ architectures/arm64-v8a=false
+ architectures/x86=false
+ architectures/x86_64=false
+-version/code=3
+-version/name="0.1.2"
++version/code=7
++version/name="0.1.6"
+ package/unique_name="com.manusuarez.campolibre3d"
+ package/name="CAMPO LIBRE 3D"
+ package/signed=true
+@@ -64,7 +64,7 @@ architectures/armeabi-v7a=false
+ architectures/arm64-v8a=false
+ architectures/x86=false
+ architectures/x86_64=true
+-version/code=3
++version/code=7
+ version/name="0.1.2-smoke"
+ package/unique_name="com.manusuarez.campolibre3d"
+ package/name="CAMPO LIBRE 3D"
+diff --git a/godot/Loading.tscn b/godot/Loading.tscn
+new file mode 100644
+index 0000000..b0d808f
+--- /dev/null
++++ b/godot/Loading.tscn
+@@ -0,0 +1,7 @@
++[gd_scene load_steps=2 format=3]
++
++[ext_resource type="Script" path="res://godot/loading.gd" id="1_loading"]
++
++[node name="Carga" type="CanvasLayer"]
++layer = 100
++script = ExtResource("1_loading")
+diff --git a/godot/grass_field.gd b/godot/grass_field.gd
+index eb2bc4c..de4a6b3 100644
+--- a/godot/grass_field.gd
++++ b/godot/grass_field.gd
+@@ -186,6 +186,8 @@ func _collect_obstacles() -> void:
+ 			# Margen chico: el pasto llega hasta el pie de los troncos.
+ 			var clearance: float = float(item.get_meta("grass_clearance", 1.8)) * 0.2
+ 			obstacle_data.append({"point": Vector2(item.global_position.x, item.global_position.z), "radius": clearance})
++	for house in get_tree().get_nodes_in_group(&"casas"):
++		obstacle_data.append({"point": Vector2(house.global_position.x, house.global_position.z), "radius": 6.7})
+ 
+ ## Una mata: briznas finas, curvas y afiladas, todas distintas.
+ func _make_clump(layer: Dictionary) -> ArrayMesh:
+diff --git a/godot/loading.gd b/godot/loading.gd
+new file mode 100644
+index 0000000..4cae0cd
+--- /dev/null
++++ b/godot/loading.gd
+@@ -0,0 +1,114 @@
++extends CanvasLayer
++## Pantalla de carga: precarga los modelos en segundo plano y luego arma el mapa.
++
++const ASSETS := [
++	"res://assets/personajes/criminal.glb", "res://assets/armas/Ak47/ak47.glb",
++	"res://assets/casas/casa1.glb", "res://assets/casas/casa2.glb",
++	"res://assets/casas/casa3.glb", "res://assets/casas/casa4.glb",
++	"res://assets/arboles/arbol.glb", "res://assets/arboles/sauce.glb",
++	"res://assets/arboles/pino.glb", "res://assets/arboles/palmera.glb",
++	"res://assets/arboles/abanico.glb",
++]
++const TIPS := [
++	"Agachate para moverte con más cuidado.",
++	"Recargá antes de entrar al pueblo.",
++	"Las escaleras se suben caminando.",
++]
++
++var bar: ProgressBar
++var percent: Label
++var screen: Control
++var shown := 0.0
++var building := false
++var loaded: Array[Resource] = [] # Mantiene los modelos en memoria hasta armar el mapa.
++
++func _ready() -> void:
++	screen = Control.new()
++	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
++	add_child(screen)
++	var gradient := Gradient.new()
++	gradient.set_color(0, Color(0.05, 0.10, 0.20))
++	gradient.set_color(1, Color(0.55, 0.27, 0.10))
++	var texture := GradientTexture2D.new()
++	texture.gradient = gradient
++	texture.fill_to = Vector2(0, 1)
++	var background := TextureRect.new()
++	background.texture = texture
++	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
++	background.set_anchors_preset(Control.PRESET_FULL_RECT)
++	screen.add_child(background)
++
++	_label("CAMPO LIBRE 3D", 72, 0.30, Color(1.0, 0.82, 0.25))
++	_label(TIPS[randi() % TIPS.size()], 24, 0.70, Color(0.92, 0.92, 0.92))
++	percent = _label("CARGANDO 0 %", 26, 0.76, Color.WHITE)
++
++	bar = ProgressBar.new()
++	bar.show_percentage = false
++	bar.anchor_left = 0.12
++	bar.anchor_right = 0.88
++	bar.anchor_top = 0.85
++	bar.anchor_bottom = 0.85
++	bar.offset_bottom = 22
++	var back := StyleBoxFlat.new()
++	back.bg_color = Color(0, 0, 0, 0.55)
++	back.set_corner_radius_all(11)
++	var fill := StyleBoxFlat.new()
++	fill.bg_color = Color(1.0, 0.72, 0.08)
++	fill.set_corner_radius_all(11)
++	bar.add_theme_stylebox_override("background", back)
++	bar.add_theme_stylebox_override("fill", fill)
++	screen.add_child(bar)
++
++	for path in ASSETS:
++		ResourceLoader.load_threaded_request(path)
++
++func _label(text: String, size: int, height: float, color: Color) -> Label:
++	var label := Label.new()
++	label.text = text
++	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
++	label.anchor_right = 1.0
++	label.anchor_top = height
++	label.anchor_bottom = height
++	label.add_theme_font_size_override("font_size", size)
++	label.add_theme_color_override("font_color", color)
++	screen.add_child(label)
++	return label
++
++func _process(delta: float) -> void:
++	if building:
++		return
++	var total := 0.0
++	var pending := false
++	for path in ASSETS:
++		var progress := []
++		var status := ResourceLoader.load_threaded_get_status(path, progress)
++		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
++			pending = true
++			total += progress[0]
++		else:
++			total += 1.0
++	# Los modelos son el 90 %; el 10 % restante es armar el mapa.
++	shown = move_toward(shown, total / ASSETS.size() * 90.0, delta * 90.0)
++	bar.value = shown
++	percent.text = "CARGANDO %d %%" % int(shown)
++	if not pending and shown >= 89.9:
++		building = true
++		_build_map()
++
++func _build_map() -> void:
++	percent.text = "PREPARANDO EL MAPA..."
++	for path in ASSETS:
++		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
++			loaded.append(ResourceLoader.load_threaded_get(path))
++	await get_tree().process_frame
++	await get_tree().process_frame
++	var main: Node = load("res://godot/Main.tscn").instantiate()
++	get_tree().root.add_child(main)
++	get_tree().current_scene = main
++	bar.value = 100
++	percent.text = "CARGANDO 100 %"
++	await get_tree().create_timer(0.4).timeout
++	var tween := create_tween()
++	tween.tween_property(screen, "modulate:a", 0.0, 0.35)
++	await tween.finished
++	queue_free()
+diff --git a/godot/main.gd b/godot/main.gd
+index 82a078d..c5a10c0 100644
+--- a/godot/main.gd
++++ b/godot/main.gd
+@@ -79,7 +79,7 @@ void sky() {
+ 	var sun := DirectionalLight3D.new()
+ 	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
+ 	sun.light_energy = 1.15
+-	sun.shadow_enabled = true
++	sun.shadow_enabled = false # Apagada: trababa el juego en el Galaxy A10.
+ 	sun.directional_shadow_max_distance = 90.0
+ 	sun.light_color = Color(1.0, 0.96, 0.88)
+ 	add_child(sun)
+@@ -158,6 +158,7 @@ void fragment() {
+ 	ground.add_child(mesh)
+ 	var collision := CollisionShape3D.new()
+ 	collision.shape = ground_mesh.create_trimesh_shape()
++	(collision.shape as ConcavePolygonShape3D).backface_collision = true # Sólido también desde arriba.
+ 	ground.add_child(collision)
+ 	# Colisión base plana de respaldo: evita que el jugador quede en el aire
+ 	# si el trimesh del terreno deformado no detecta correctamente el piso.
+@@ -166,7 +167,7 @@ void fragment() {
+ 	var floor_shape := BoxShape3D.new()
+ 	floor_shape.size = Vector3(600.0, 1.0, 600.0)
+ 	floor_collision.shape = floor_shape
+-	floor_collision.position.y = -0.5
++	floor_collision.position.y = -4.0 # Solo red de seguridad: el río tiene fondo.
+ 	ground.add_child(floor_collision)
+ 	add_child(ground)
+ 
+@@ -178,6 +179,7 @@ void fragment() {
+ func _spawn_map_assets() -> void:
+ 	_spawn_plaza_trees()
+ 	_spawn_river()
++	_spawn_village()
+ 	_spawn_field_grass()
+ 
+ func _spawn_plaza_trees() -> void:
+@@ -217,6 +219,24 @@ func _spawn_plaza_trees() -> void:
+ 			_add_tree_trunk_collision(tree, file_name)
+ 
+ 
++func _spawn_village() -> void:
++	var village := Node3D.new()
++	village.name = "Pueblo"
++	village.set_script(load("res://godot/village.gd"))
++	add_child(village)
++
++## Textura de ruido repetible, generada una vez: olas (mapa normal) o espuma.
++func _make_water_texture(as_normal: bool) -> ImageTexture:
++	var noise := FastNoiseLite.new()
++	noise.seed = 7 if as_normal else 19
++	noise.frequency = 0.03 if as_normal else 0.06
++	var image := noise.get_seamless_image(256, 256)
++	image.convert(Image.FORMAT_RGBA8)
++	if as_normal:
++		image.bump_map_to_normal_map(6.0)
++	image.generate_mipmaps()
++	return ImageTexture.create_from_image(image)
++
+ func _river_center_x(z: float) -> float:
+ 	return -75.0 + 35.0 * sin(z * 0.012)
+ 
+@@ -228,7 +248,7 @@ func _river_channel_height(x: float, z: float) -> float:
+ 	var distance := absf(x - _river_center_x(z))
+ 	var t := clampf((distance - half_width * 0.55) / (half_width * 0.45 + 2.5), 0.0, 1.0)
+ 	t = t * t * (3.0 - 2.0 * t)
+-	return lerpf(-0.95, 0.0, t)
++	return lerpf(-2.4, 0.0, t)
+ 
+ func _spawn_river() -> void:
+ 	# Cauce sinuoso basado en el río del HTML original, con orillas y agua animada.
+@@ -259,37 +279,11 @@ func _spawn_river() -> void:
+ 	var water_mesh := ArrayMesh.new()
+ 	water_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, water_arrays)
+ 
+-	var water_shader := Shader.new()
+-	water_shader.code = """
+-shader_type spatial;
+-render_mode cull_disabled, blend_mix, depth_draw_opaque;
+-void vertex() {
+-	float a = sin(VERTEX.x * 1.36 + VERTEX.z * 1.02 + TIME * 1.6) * 0.035;
+-	float b = sin(VERTEX.x * -1.45 + VERTEX.z * 2.52 + TIME * 2.2) * 0.025;
+-	float c = sin(VERTEX.x * 0.14 - VERTEX.z * 0.68 + TIME * 1.1) * 0.030;
+-	float d = sin(VERTEX.x * 5.1 - VERTEX.z * 1.5 + TIME * 3.1) * 0.012;
+-	VERTEX.y += a + b + c + d;
+-}
+-void fragment() {
+-	float edge = abs(UV.x - 0.5) * 2.0;
+-	float wave_a = sin(UV.y * 19.0 + TIME * 1.7 + UV.x * 4.0);
+-	float wave_b = sin(UV.y * 37.0 - TIME * 1.2 + UV.x * 8.0);
+-	float glint = smoothstep(0.72, 0.98, wave_a * 0.5 + wave_b * 0.25 + 0.35);
+-	vec3 deep = vec3(0.18, 0.20, 0.11);
+-	vec3 shallow = vec3(0.45, 0.40, 0.22);
+-	vec3 water_color = mix(deep, shallow, smoothstep(0.48, 0.96, edge));
+-	float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(normalize(NORMAL), normalize(VIEW)), 0.0), 4.0);
+-	water_color = mix(water_color, vec3(0.68, 0.80, 0.90), fresnel * 0.45);
+-	water_color = mix(water_color, vec3(0.94, 0.97, 0.95), glint * 0.18);
+-	float foam = smoothstep(0.84, 1.0, edge) * (0.35 + 0.35 * sin(UV.y * 31.0 + TIME * 1.6 + wave_a));
+-	ALBEDO = mix(water_color, vec3(0.95, 0.97, 0.96), clamp(foam, 0.0, 0.65));
+-	ALPHA = clamp(mix(0.42, 0.94, 1.0 - edge * 0.55) + fresnel * 0.18 + foam, 0.35, 1.0);
+-	ROUGHNESS = 0.18;
+-	METALLIC = 0.04;
+-}
+-"""
++	var water_shader := preload("res://godot/water.gdshader")
+ 	var water_material := ShaderMaterial.new()
+ 	water_material.shader = water_shader
++	water_material.set_shader_parameter("ripples", _make_water_texture(true))
++	water_material.set_shader_parameter("foam_noise", _make_water_texture(false))
+ 	var water_instance := MeshInstance3D.new()
+ 	water_instance.name = "Rio_Agua_Animada"
+ 	water_instance.mesh = water_mesh
+@@ -677,6 +671,17 @@ func _build_hud() -> void:
+ 	caption.add_theme_font_size_override("font_size", 16)
+ 	panel.add_child(caption)
+ 
++	# Casilla del arma: tocar para guardarla en la espalda o sacarla.
++	var slot := Button.new()
++	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	slot.toggle_mode = true
++	slot.button_pressed = true
++	slot.text = "AK47"
++	slot.add_theme_font_size_override("font_size", 22)
++	root.add_child(slot)
++	_anchor(slot, Control.PRESET_CENTER_BOTTOM, Vector2(0, -88), Vector2(150, 52))
++	action_buttons["weapon"] = slot
++
+ 	var hp := ProgressBar.new()
+ 	hp.show_percentage = false
+ 	hp.value = 100.0
+@@ -768,11 +773,18 @@ func _input(event: InputEvent) -> void:
+ 						(action_buttons["crouch"] as Button).button_pressed = false
+ 					"aim":
+ 						player.aim_pressed = not player.aim_pressed
++						if player.aim_pressed:
++							player.armed = true
+ 						(action_buttons["aim"] as Button).button_pressed = player.aim_pressed
+ 					"fire", "fire2":
+ 						weapons.try_shoot()
+ 					"reload":
+ 						weapons.reload()
++					"weapon":
++						player.armed = not player.armed
++						if not player.armed:
++							player.aim_pressed = false
++							(action_buttons["aim"] as Button).button_pressed = false
+ 				return
+ 			if joystick_pad and joystick_pad.get_global_rect().has_point(event.position):
+ 				joystick_touch_id = touch_id
+@@ -839,6 +851,8 @@ func _process(delta: float) -> void:
+ 			cloud.position.x += float(cloud.get_meta("cloud_speed")) * delta
+ 			if cloud.position.x > 115.0:
+ 				cloud.position.x = -115.0
++	if action_buttons.has("weapon"):
++		(action_buttons["weapon"] as Button).button_pressed = player.armed
+ 	# Disparo automático mientras se mantiene apretado.
+ 	for held in active_touch_actions.values():
+ 		if held == "fire" or held == "fire2":
+diff --git a/godot/player.gd b/godot/player.gd
+index 470cfbf..e676a56 100644
+--- a/godot/player.gd
++++ b/godot/player.gd
+@@ -5,6 +5,7 @@ extends CharacterBody3D
+ @export var crouch_speed := 2.0
+ @export var crawl_speed := 1.15
+ @export var jump_velocity := 5.4
++const MAX_STEP := 0.85
+ var fall_gravity_multiplier := 1.55
+ var terminal_fall_speed := 24.0
+ 
+@@ -20,6 +21,15 @@ var current_animation := ""
+ var visual_root: Node3D
+ var camera_pivot: Node3D
+ var fire_timer := 0.0 # Mayor que 0 mientras se dispara.
++var armed := true # false: el arma va en la espalda.
++var swimming := false
++var vaulting := false
++var _vault_t := 0.0
++var _vault_from := Vector3.ZERO
++var _vault_to := Vector3.ZERO
++var _vault_lift := 0.0
++const VAULT_TIME := 1.1
++const SWIM_HEIGHT := -1.34 # Altura de los pies al flotar.
+ 
+ func _ready() -> void:
+ 	# The GLB visual is attached immediately after this CharacterBody enters
+@@ -115,8 +125,127 @@ func _update_animation(moving: bool, airborne: bool, moving_backwards: bool) ->
+ 	else:
+ 		_play(["idle"], true, 1.0)
+ 
++## Busca un hueco abierto delante: algo bajo (alféizar) con paso libre encima.
++func try_vault() -> bool:
++	if visual_root == null or prone_pressed or swimming:
++		return false
++	var direction := -visual_root.global_transform.basis.z
++	direction.y = 0.0
++	direction = direction.normalized()
++	var space := get_world_3d().direct_space_state
++	var side := direction.cross(Vector3.UP) * 0.25
++	var sill := -1.0
++	var distance := 0.0
++	for height in [0.45, 0.65, 0.85, 1.05, 1.25, 1.45, 1.65, 1.85]:
++		var from: Vector3 = global_position + Vector3.UP * float(height)
++		var hit := _ray(space, from, from + direction * 1.3)
++		if not hit.is_empty() and (hit.collider as Node).is_in_group("casa_cuerpo"):
++			sill = height
++			distance = from.distance_to(hit.position)
++	if sill < 0.0:
++		return false
++	# Si está tapada o trancada, algo corta estos rayos y no se salta.
++	for height in [sill + 0.3, sill + 0.7]:
++		for offset in [-side, Vector3.ZERO, side]:
++			var from: Vector3 = global_position + Vector3.UP * height + offset
++			if not _ray(space, from, from + direction * (distance + 1.0)).is_empty():
++				return false
++	var shape := CapsuleShape3D.new()
++	shape.radius = 0.3
++	shape.height = 1.5
++	for beyond in [0.8, 1.1, 1.4]:
++		var point: Vector3 = global_position + direction * (distance + beyond)
++		var floor_hit := _ray(space, point + Vector3.UP * (sill + 0.3), point + Vector3.DOWN * 8.0)
++		if floor_hit.is_empty():
++			continue
++		var query := PhysicsShapeQueryParameters3D.new()
++		query.shape = shape
++		query.transform = Transform3D(Basis(), floor_hit.position + Vector3.UP * 0.85)
++		query.exclude = [get_rid()]
++		if space.intersect_shape(query, 1).is_empty():
++			vaulting = true
++			_vault_t = 0.0
++			_vault_from = global_position
++			_vault_to = floor_hit.position + Vector3.UP * 0.02
++			_vault_lift = maxf(0.0, sill - 0.6)
++			crouch_pressed = false
++			velocity = Vector3.ZERO
++			current_animation = ""
++			var length := 1.8
++			var clip := _find_animation(["vault"])
++			if not clip.is_empty():
++				length = animation_player.get_animation(clip).length
++			_play(["vault"], false, length / VAULT_TIME)
++			return true
++	return false
++
++func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
++	var query := PhysicsRayQueryParameters3D.create(from, to)
++	query.exclude = [get_rid()]
++	return space.intersect_ray(query)
++
++func _update_vault(delta: float) -> void:
++	var arm := camera_pivot.get_child(0) as SpringArm3D
++	arm.collision_mask = 0 # La cámara acompaña el salto sin chocar con la pared.
++	_vault_t = minf(1.0, _vault_t + delta / VAULT_TIME)
++	var eased := smoothstep(0.1, 0.9, _vault_t)
++	var next := _vault_from.lerp(_vault_to, eased)
++	next.y += sin(_vault_t * PI) * _vault_lift
++	global_position = next
++	if _vault_t >= 1.0:
++		vaulting = false
++		current_animation = ""
++		arm.collision_mask = 1
++
++func _update_water() -> void:
++	var map := get_parent()
++	var p := global_position
++	var in_river: bool = map.has_method("_river_center_x") and absf(p.z) < 130.0 \
++		and absf(p.x - map._river_center_x(p.z)) < map._river_half_width(p.z)
++	swimming = in_river and map._river_channel_height(p.x, p.z) < -1.35 and p.y < (-0.7 if swimming else -1.0)
++	if visual_root:
++		visual_root.position.y = move_toward(visual_root.position.y, 0.8 if swimming else 0.0, 0.08)
++	if camera_pivot:
++		camera_pivot.position.y = move_toward(camera_pivot.position.y, 2.1 if swimming else 1.32, 0.04)
++
++## Sube escalones bajos caminando, sin tener que saltar.
++func _step_up(delta: float) -> void:
++	var motion := Vector3(velocity.x, 0.0, velocity.z) * delta
++	if not is_on_floor() or velocity.y > 0.0 or motion.length() < 0.001:
++		return
++	if not test_move(global_transform, motion):
++		return # No hay nada delante.
++	var hit := KinematicCollision3D.new()
++	var up := Vector3.UP * MAX_STEP
++	if test_move(global_transform, up, hit):
++		up = hit.get_travel() # Sube solo lo que permita la altura libre.
++	if up.y < 0.1:
++		return
++	var forward := motion.normalized() * maxf(motion.length(), 0.45)
++	var raised := global_transform.translated(up)
++	if test_move(raised, forward):
++		return # Es una pared, no un escalón.
++	if not test_move(raised.translated(forward), -up, hit):
++		return
++	var rise: float = up.y + hit.get_travel().y
++	if rise > 0.02 and hit.get_normal().y > 0.3:
++		global_position.y += rise + 0.02
++
+ func _physics_process(delta: float) -> void:
+-	if not is_on_floor():
++	if vaulting:
++		jump_requested = false
++		_update_vault(delta)
++		return
++	_update_water()
++	if jump_requested and not swimming and is_on_floor() and try_vault():
++		jump_requested = false
++		return
++	if swimming:
++		velocity.y = clampf((SWIM_HEIGHT - global_position.y) * 4.0, -3.0, 2.0)
++		jump_requested = false
++		crouch_pressed = false
++		prone_pressed = false
++	elif not is_on_floor():
+ 		var gravity_scale: float = 1.0 if velocity.y > 0.0 else fall_gravity_multiplier
+ 		velocity.y = maxf(velocity.y - gravity * gravity_scale * delta, -terminal_fall_speed)
+ 	elif jump_requested and not prone_pressed:
+@@ -146,7 +275,9 @@ func _physics_process(delta: float) -> void:
+ 	if fire_timer > 0.0 and visual_root and camera_pivot:
+ 		visual_root.rotation.y = camera_pivot.rotation.y # Mira hacia donde dispara.
+ 	var speed := walk_speed
+-	if prone_pressed:
++	if swimming:
++		speed = 2.4
++	elif prone_pressed:
+ 		speed = crawl_speed
+ 	elif crouch_pressed:
+ 		speed = crouch_speed
+@@ -160,5 +291,10 @@ func _physics_process(delta: float) -> void:
+ 		velocity.x = move_toward(velocity.x, 0.0, speed * 7.0 * delta)
+ 		velocity.z = move_toward(velocity.z, 0.0, speed * 7.0 * delta)
+ 
++	_step_up(delta)
+ 	move_and_slide()
+-	_update_animation(moving, not is_on_floor(), moving_backwards)
++	if swimming:
++		# El modelo no trae animación de nado: se usa la de arrastrarse.
++		_play(["crawl_forward"], true, 1.1 if moving else 0.35)
++	else:
++		_update_animation(moving, not is_on_floor(), moving_backwards)
+diff --git a/godot/shooting.gd b/godot/shooting.gd
+index 71a954d..c17d331 100644
+--- a/godot/shooting.gd
++++ b/godot/shooting.gd
+@@ -56,6 +56,12 @@ func reload() -> void:
+ 	_reload_sound.play()
+ 
+ func try_shoot() -> void:
++	if player.swimming or player.vaulting:
++		return
++	if not player.armed:
++		player.armed = true # Primero la saca de la espalda.
++		cooldown = 0.25
++		return
+ 	if cooldown > 0.0 or reloading > 0.0:
+ 		return
+ 	if ammo <= 0:
+diff --git a/godot/village.gd b/godot/village.gd
+new file mode 100644
+index 0000000..0850824
+--- /dev/null
++++ b/godot/village.gd
+@@ -0,0 +1,68 @@
++extends Node3D
++## Pueblo armado con las casas GLB originales. La colisión sale de la propia
++## malla: paredes, huecos, puertas abiertas y escaleras coinciden con lo que se ve.
++
++const HOUSE_SIZE := 15.0
++# [modelo, x, z, giro en grados]. Calle central en x = 76, frentes hacia la calle.
++const HOUSES := [
++	[1, 65.0, -20.0, 90.0], [2, 65.0, 0.0, 90.0], [3, 65.0, 20.0, 90.0],
++	[4, 87.0, -20.0, -90.0], [1, 87.0, 0.0, -90.0], [2, 87.0, 20.0, -90.0],
++]
++
++func _ready() -> void:
++	var models := {}
++	for data in HOUSES:
++		var number: int = data[0]
++		if not models.has(number):
++			models[number] = _prepare(number)
++		var model: Dictionary = models[number]
++		if model.is_empty():
++			continue
++		var house := Node3D.new()
++		house.name = "Casa%d" % number
++		house.position = Vector3(data[1], 0.0, data[2])
++		house.rotation_degrees.y = data[3]
++		# El pasto no crece dentro de la casa.
++		house.add_to_group("casas")
++		house.set_meta("grass_clearance", HOUSE_SIZE * 0.6)
++
++		var visual: Node3D = model.scene.instantiate()
++		visual.scale = Vector3.ONE * model.scale
++		visual.position = model.offset
++		house.add_child(visual)
++
++		var body := StaticBody3D.new()
++		body.add_to_group("casa_cuerpo")
++		body.transform = visual.transform * model.mesh_transform
++		var collision := CollisionShape3D.new()
++		collision.shape = model.shape
++		body.add_child(collision)
++		house.add_child(body)
++		add_child(house)
++
++## Carga el GLB una sola vez: escala, apoyo en el suelo y forma compartida.
++func _prepare(number: int) -> Dictionary:
++	var scene := load("res://assets/casas/casa%d.glb" % number) as PackedScene
++	if scene == null:
++		push_warning("No se pudo cargar casa%d.glb" % number)
++		return {}
++	var instance: Node3D = scene.instantiate()
++	var mesh_node: MeshInstance3D = instance.find_children("*", "MeshInstance3D", true, false)[0]
++	var mesh_transform := mesh_node.transform
++	var parent := mesh_node.get_parent()
++	while parent != instance:
++		mesh_transform = (parent as Node3D).transform * mesh_transform
++		parent = parent.get_parent()
++	var box: AABB = mesh_transform * mesh_node.mesh.get_aabb()
++	var factor := HOUSE_SIZE # Los modelos miden 1 unidad: escala fija.
++	var shape := mesh_node.mesh.create_trimesh_shape()
++	shape.backface_collision = true
++	instance.free()
++	var center := box.get_center()
++	return {
++		"scene": scene,
++		"scale": factor,
++		"offset": Vector3(-center.x, -box.position.y, -center.z) * factor,
++		"mesh_transform": mesh_transform,
++		"shape": shape,
++	}
+diff --git a/godot/water.gdshader b/godot/water.gdshader
+new file mode 100644
+index 0000000..fe27a84
+--- /dev/null
++++ b/godot/water.gdshader
+@@ -0,0 +1,36 @@
++shader_type spatial;
++render_mode cull_disabled, specular_schlick_ggx;
++// Agua opaca (barata en celulares): profundidad, olas, espuma y reflejo del cielo.
++uniform sampler2D ripples : hint_normal, repeat_enable, filter_linear_mipmap;
++uniform sampler2D foam_noise : repeat_enable, filter_linear_mipmap;
++uniform vec3 deep_color : source_color = vec3(0.07, 0.16, 0.17);
++uniform vec3 shallow_color : source_color = vec3(0.22, 0.32, 0.25);
++uniform vec3 sky_color : source_color = vec3(0.55, 0.65, 0.70);
++
++varying vec3 world_pos;
++
++void vertex() {
++	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
++}
++
++void fragment() {
++	vec2 p = world_pos.xz;
++	vec3 n1 = texture(ripples, p * 0.085 + TIME * vec2(0.018, 0.031)).xyz * 2.0 - 1.0;
++	vec3 n2 = texture(ripples, p * 0.21 - TIME * vec2(0.033, 0.012)).xyz * 2.0 - 1.0;
++	vec3 wave = normalize(vec3(n1.x + n2.x, 4.0, n1.y + n2.y));
++	NORMAL = normalize((VIEW_MATRIX * vec4(wave, 0.0)).xyz);
++
++	float edge = abs(UV.x - 0.5) * 2.0;
++	vec3 color = mix(deep_color, shallow_color, smoothstep(0.25, 0.92, edge));
++	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
++	color = mix(color, sky_color, fresnel * 0.45);
++	color += (n1.x - n2.y) * 0.012;
++
++	// Espuma irregular que va y viene en las orillas.
++	float noise = texture(foam_noise, p * 0.16 + TIME * vec2(0.0, 0.025)).r;
++	float surge = sin(TIME * 1.3 + p.y * 0.35) * 0.025;
++	float foam = smoothstep(0.93, 1.03, edge + surge + (noise - 0.5) * 0.3) * 0.55;
++
++	ALBEDO = mix(color, vec3(0.70, 0.73, 0.68), foam);
++	ROUGHNESS = mix(0.12, 0.8, foam);
++}
+diff --git a/godot/weapon_follow.gd b/godot/weapon_follow.gd
+index 132684b..eac86e9 100644
+--- a/godot/weapon_follow.gd
++++ b/godot/weapon_follow.gd
+@@ -37,9 +37,24 @@ func _pose_upper_body(delta: float) -> void:
+ 		if index >= 0:
+ 			skeleton.set_bone_pose_rotation(index, _shoot_animation.rotation_track_interpolate(track, _time))
+ 
++## Arma cruzada en la espalda, siguiendo el torso.
++func _carry_on_back() -> void:
++	var chest := _bone("mixamorigSpine2")
++	var up := (_bone("mixamorigNeck") - _bone("mixamorigSpine")).normalized()
++	var right := body.global_transform.basis.x.normalized()
++	var back := right.cross(up).normalized()
++	var barrel := (up * 0.8 - right * 0.6).normalized()
++	var x := -barrel
++	var z := (back - x * back.dot(x)).normalized()
++	var weapon_basis := Basis(x, z.cross(x), z).scaled(Vector3.ONE * SIZE)
++	global_transform = Transform3D(weapon_basis, chest + back * 0.2 - weapon_basis * Vector3(0.0, 0.2, 0.0))
++
+ func _process(delta: float) -> void:
+ 	if skeleton == null or body == null:
+ 		return
++	if player != null and (not player.armed or player.swimming or player.vaulting):
++		_carry_on_back()
++		return
+ 	var firing: bool = player != null and player.fire_timer > 0.0
+ 	# Agachado y arrastrándose ya tienen animaciones propias con arma.
+ 	if firing and _shoot_animation and not player.crouch_pressed and not player.prone_pressed:
+diff --git a/project.godot b/project.godot
+index b24cfe4..b8201b2 100644
+--- a/project.godot
++++ b/project.godot
+@@ -3,7 +3,7 @@ config_version=5
+ 
+ [application]
+ config/name="Campo Libre 3D"
+-run/main_scene="res://godot/Main.tscn"
++run/main_scene="res://godot/Loading.tscn"
+ config/features=PackedStringArray("4.3", "GL Compatibility")
+ 
+ [display]
