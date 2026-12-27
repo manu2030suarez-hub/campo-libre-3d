@@ -186,6 +186,8 @@ func _collect_obstacles() -> void:
 			# Margen chico: el pasto llega hasta el pie de los troncos.
 			var clearance: float = float(item.get_meta("grass_clearance", 1.8)) * 0.2
 			obstacle_data.append({"point": Vector2(item.global_position.x, item.global_position.z), "radius": clearance})
+	for house in get_tree().get_nodes_in_group(&"casas"):
+		obstacle_data.append({"point": Vector2(house.global_position.x, house.global_position.z), "radius": 6.7})
 
 ## Una mata: briznas finas, curvas y afiladas, todas distintas.
 func _make_clump(layer: Dictionary) -> ArrayMesh:
