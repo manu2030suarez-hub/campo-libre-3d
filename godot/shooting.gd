@@ -56,6 +56,12 @@ func reload() -> void:
 	_reload_sound.play()
 
 func try_shoot() -> void:
+	if player.swimming or player.vaulting:
+		return
+	if not player.armed:
+		player.armed = true # Primero la saca de la espalda.
+		cooldown = 0.25
+		return
 	if cooldown > 0.0 or reloading > 0.0:
 		return
 	if ammo <= 0:
